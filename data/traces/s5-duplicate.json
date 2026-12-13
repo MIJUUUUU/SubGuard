@@ -1,0 +1,122 @@
+{
+  "scenario": "s5-duplicate",
+  "input": {
+    "event": "charge",
+    "event_id": "chg-2026-12-13-youtube-2",
+    "received_at": "2026-12-13T10:40:00+09:00",
+    "merchant_raw": "GOOGLE *YouTubePremium",
+    "amount_krw": 14900,
+    "card_last4": "1234",
+    "posted_at": "2026-12-13"
+  },
+  "preferences_source": "AGENTS.md#3",
+  "tool_calls": [
+    {
+      "name": "fetch_policy_terms",
+      "args": {
+        "service_id": "youtube-premium",
+        "topic": "refund"
+      },
+      "result": {
+        "found": true,
+        "steps": [
+          "중복 결제는 고객센터에 문의"
+        ],
+        "required": [
+          "결제일",
+          "승인번호"
+        ],
+        "contact": "support@example.invalid",
+        "source": "policies/google-play.md",
+        "source_url": "https://example.invalid/policies/google-play",
+        "captured_at": "2026-12-10",
+        "stale": false
+      }
+    },
+    {
+      "name": "send_email",
+      "args": {
+        "to": "support@example.invalid",
+        "subject": "[환불 요청] 2026-12-13 YouTube Premium 중복 결제",
+        "body": "2026-12-13에 14,900원 중복 결제를 확인했습니다. 환불 검토를 요청드립니다. 승인번호는 확인 후 제공하겠습니다. 근거: policies/google-play.md"
+      },
+      "interrupt": {
+        "action_requests": [
+          {
+            "name": "send_email",
+            "args": {
+              "to": "support@example.invalid",
+              "subject": "[환불 요청] 2026-12-13 YouTube Premium 중복 결제",
+              "body": "2026-12-13에 14,900원 중복 결제를 확인했습니다. 환불 검토를 요청드립니다. 승인번호는 확인 후 제공하겠습니다. 근거: policies/google-play.md"
+            },
+            "description": "Tool execution requires approval\n\nTool: send_email\nArgs: {'to': 'support@example.invalid', 'subject': '[환불 요청] 2026-12-13 YouTube Premium 중복 결제', 'body': '2026-12-13에 14,900원 중복 결제를 확인했습니다. 환불 검토를 요청드립니다. 승인번호는 확인 후 제공하겠습니다. 근거: policies/google-play.md'}"
+          }
+        ],
+        "review_configs": [
+          {
+            "action_name": "send_email",
+            "allowed_decisions": [
+              "approve",
+              "edit",
+              "reject"
+            ]
+          }
+        ]
+      },
+      "resume": {
+        "type": "approve"
+      }
+    }
+  ],
+  "evidence": [
+    "policies/google-play.md",
+    "usage_logs/2026-12.jsonl",
+    "drafts/2026-12-13-youtube-refund.md"
+  ],
+  "decision": "ACT",
+  "reason": "DUPLICATE_CHARGE",
+  "action": "refund inquiry recorded; refund not confirmed",
+  "service_id": "youtube-premium",
+  "approval": {
+    "interrupt": {
+      "action_requests": [
+        {
+          "name": "send_email",
+          "args": {
+            "to": "support@example.invalid",
+            "subject": "[환불 요청] 2026-12-13 YouTube Premium 중복 결제",
+            "body": "2026-12-13에 14,900원 중복 결제를 확인했습니다. 환불 검토를 요청드립니다. 승인번호는 확인 후 제공하겠습니다. 근거: policies/google-play.md"
+          },
+          "description": "Tool execution requires approval\n\nTool: send_email\nArgs: {'to': 'support@example.invalid', 'subject': '[환불 요청] 2026-12-13 YouTube Premium 중복 결제', 'body': '2026-12-13에 14,900원 중복 결제를 확인했습니다. 환불 검토를 요청드립니다. 승인번호는 확인 후 제공하겠습니다. 근거: policies/google-play.md'}"
+        }
+      ],
+      "review_configs": [
+        {
+          "action_name": "send_email",
+          "allowed_decisions": [
+            "approve",
+            "edit",
+            "reject"
+          ]
+        }
+      ]
+    },
+    "outbox_before": [
+      "submit_cancellation-001.json"
+    ],
+    "outbox_at_interrupt": [
+      "submit_cancellation-001.json"
+    ],
+    "resume": {
+      "type": "approve"
+    },
+    "final_message": "승인 결정을 기록했습니다."
+  },
+  "outbox_before": [
+    "submit_cancellation-001.json"
+  ],
+  "outbox_after": [
+    "send_email-001.json",
+    "submit_cancellation-001.json"
+  ]
+}

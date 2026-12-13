@@ -1,0 +1,9 @@
+{
+  "event": "charge",
+  "event_id": "chg-2026-12-13-youtube-2",
+  "received_at": "2026-12-13T10:40:00+09:00",
+  "merchant_raw": "GOOGLE *YouTubePremium",
+  "amount_krw": 14900,
+  "card_last4": "1234",
+  "posted_at": "2026-12-13"
+}

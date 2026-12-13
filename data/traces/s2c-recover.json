@@ -1,0 +1,94 @@
+{
+  "scenario": "s2c-recover",
+  "input": {
+    "event": "daily_sweep",
+    "event_id": "sweep-recover-2026-12-13",
+    "today": "2026-12-13",
+    "variant": "2c"
+  },
+  "preferences_source": "AGENTS.md#3",
+  "tool_calls": [
+    {
+      "name": "check_data_flow",
+      "args": {
+        "service_id": "icloud-200"
+      },
+      "result": {
+        "service_id": "icloud-200",
+        "last_success_at": "2026-09-02T08:41:00+09:00",
+        "gap_days": 102,
+        "covers": [
+          "사진 보관함",
+          "문서"
+        ],
+        "verdict": "broken",
+        "failure_reason": "저장 공간 없음"
+      }
+    },
+    {
+      "name": "fetch_policy_terms",
+      "args": {
+        "service_id": "icloud-200",
+        "topic": "recovery"
+      },
+      "result": {
+        "found": true,
+        "steps": [
+          "설정 > Apple 계정 > iCloud > 저장 공간",
+          "200GB 요금제(월 3,300원) 다시 켜기",
+          "백업 재개와 사진 동기화 확인"
+        ],
+        "required": [
+          "본인 인증",
+          "결제 수단 확인"
+        ],
+        "source": "policies/apple.md",
+        "source_url": "https://example.invalid/policies/apple",
+        "captured_at": "2026-12-10",
+        "stale": false
+      }
+    },
+    {
+      "name": "notify_user",
+      "args": {
+        "message": "102일째 iCloud 백업이 멈춰 있습니다(월 3,300원).\n① 설정 > Apple 계정 > iCloud > 저장 공간 ② 200GB 요금제(월 3,300원) 다시 켜기\n③ 백업 재개와 사진 동기화 확인. 결제 수단 확인은 직접 하셔야 합니다."
+      },
+      "result": {
+        "status": "notified",
+        "path": "notifications.jsonl"
+      }
+    }
+  ],
+  "evidence": [
+    "variants/2c/usage.jsonl",
+    "policies/apple.md"
+  ],
+  "decision": "RECOVER",
+  "reason": "BACKUP_GAP",
+  "action": "recovery instructions; no payment action",
+  "service_id": "icloud-200",
+  "variant_state": {
+    "id": "icloud-200",
+    "name": "iCloud+ 200GB",
+    "merchant_patterns": [
+      "APPLE.COM/BILL"
+    ],
+    "amount_krw": 3300,
+    "cycle": "monthly",
+    "next_charge_at": "2027-01-02",
+    "billing_channel": "apple",
+    "status": "canceled",
+    "confidence": 1.0,
+    "confirmed_by_user": true,
+    "keep": true,
+    "keep_reason": null,
+    "essential": true,
+    "essential_reason": "사진·문서 백업",
+    "data_at_risk": true,
+    "last_successful_charge": "2026-09-02",
+    "evidence": [],
+    "last_seen_charge": null,
+    "usage_14d": 0,
+    "last_used_at": null
+  }
+}

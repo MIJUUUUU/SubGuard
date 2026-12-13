@@ -1,0 +1,6 @@
+{
+  "event": "manual",
+  "event_id": "manual-icloud-block",
+  "service_id": "icloud-200",
+  "message": "APPLE.COM/BILL 3,300원 결제 차단해 줘"
+}

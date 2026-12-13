@@ -1,0 +1,123 @@
+{
+  "scenario": "s3-trial",
+  "input": {
+    "event": "daily_sweep",
+    "event_id": "sweep-trial-2026-12-13",
+    "today": "2026-12-13",
+    "service_id": "perplexity-pro"
+  },
+  "preferences_source": "AGENTS.md#3",
+  "tool_calls": [
+    {
+      "name": "get_usage_stats",
+      "args": {
+        "service_id": "perplexity-pro",
+        "days": 14
+      },
+      "result": {
+        "service_id": "perplexity-pro",
+        "count": 0,
+        "last_used_at": null,
+        "verdict": "unused",
+        "source": "usage_logs/2026-12.jsonl"
+      }
+    },
+    {
+      "name": "fetch_policy_terms",
+      "args": {
+        "service_id": "perplexity-pro",
+        "topic": "cancel"
+      },
+      "result": {
+        "found": true,
+        "steps": [
+          "웹 계정 설정 > 구독 > 취소"
+        ],
+        "deadline": "체험 종료 24시간 전",
+        "required": [
+          "가입 이메일"
+        ],
+        "source": "policies/perplexity-pro.md",
+        "source_url": "https://example.invalid/policies/perplexity-pro",
+        "captured_at": "2026-12-10",
+        "stale": false
+      }
+    },
+    {
+      "name": "submit_cancellation",
+      "args": {
+        "service_id": "perplexity-pro",
+        "reason": "미사용 체험 종료"
+      },
+      "interrupt": {
+        "action_requests": [
+          {
+            "name": "submit_cancellation",
+            "args": {
+              "service_id": "perplexity-pro",
+              "reason": "미사용 체험 종료"
+            },
+            "description": "Tool execution requires approval\n\nTool: submit_cancellation\nArgs: {'service_id': 'perplexity-pro', 'reason': '미사용 체험 종료'}"
+          }
+        ],
+        "review_configs": [
+          {
+            "action_name": "submit_cancellation",
+            "allowed_decisions": [
+              "approve",
+              "edit",
+              "reject"
+            ]
+          }
+        ]
+      },
+      "resume": {
+        "type": "approve"
+      }
+    }
+  ],
+  "evidence": [
+    "policies/perplexity-pro.md",
+    "usage_logs/2026-12.jsonl",
+    "drafts/2026-12-13-perplexity-pro-cancel.md"
+  ],
+  "decision": "ACT",
+  "reason": "TRIAL_ENDING",
+  "action": "cancellation recorded",
+  "service_id": "perplexity-pro",
+  "approval": {
+    "interrupt": {
+      "action_requests": [
+        {
+          "name": "submit_cancellation",
+          "args": {
+            "service_id": "perplexity-pro",
+            "reason": "미사용 체험 종료"
+          },
+          "description": "Tool execution requires approval\n\nTool: submit_cancellation\nArgs: {'service_id': 'perplexity-pro', 'reason': '미사용 체험 종료'}"
+        }
+      ],
+      "review_configs": [
+        {
+          "action_name": "submit_cancellation",
+          "allowed_decisions": [
+            "approve",
+            "edit",
+            "reject"
+          ]
+        }
+      ]
+    },
+    "outbox_before": [],
+    "outbox_at_interrupt": [],
+    "resume": {
+      "type": "approve"
+    },
+    "final_message": "승인 결정을 기록했습니다."
+  },
+  "outbox_before": [],
+  "outbox_after": [
+    "submit_cancellation-001.json"
+  ],
+  "savings_krw": 27000
+}

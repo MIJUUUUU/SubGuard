@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "subguard"
+version = "0.1.0"
+description = "Approval-gated subscription protection demo"
+requires-python = ">=3.11"
+dependencies = ["deepagents>=0.5.3", "langchain>=1.0", "langgraph>=1.0"]
+
+[project.optional-dependencies]
+openai = ["langchain-openai>=1.0"]
+anthropic = ["langchain-anthropic>=1.0"]
+
+[project.scripts]
+subguard = "subguard.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["subguard*"]

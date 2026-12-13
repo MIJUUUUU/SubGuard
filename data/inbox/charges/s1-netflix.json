@@ -1,0 +1,9 @@
+{
+  "event": "charge",
+  "event_id": "chg-2026-12-12-netflix",
+  "received_at": "2026-12-12T09:12:00+09:00",
+  "merchant_raw": "NETFLIX.COM",
+  "amount_krw": 13500,
+  "card_last4": "1234",
+  "posted_at": "2026-12-12"
+}
