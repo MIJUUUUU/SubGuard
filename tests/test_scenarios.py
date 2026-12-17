@@ -13,10 +13,10 @@ from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
 from subguard import memory
-from subguard.evaluate import evaluate, parse_decision
+from subguard.evaluate import evaluate, message_text, parse_decision
 from subguard.agent.backend import GuardedBackend
-from subguard.tools import check_data_flow, fetch_policy_terms, get_usage_stats, send_email
-from subguard.replay.engine import SCENARIOS, SCRIPTED_DECISIONS, deliver_digests, goal_report, monthly_total, load_subs, reset, run_one
+from subguard.tools import check_triggers, check_data_flow, fetch_policy_terms, get_usage_stats, send_email
+from subguard.replay.engine import SCENARIOS, SCRIPTED_DECISIONS, deliver_digests, event_day, goal_report, monthly_total, load_subs, reset, run_one
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 INPUTS = ("AGENTS.base.md", "inbox", "receipts", "policies", "usage_logs", "variants")
@@ -204,6 +204,43 @@ class PolicyMappingTest(Sandbox):
         self.assertEqual(terms, {"found": False, "missing": "policies/missing-store.md"})
 
 
+class TriggerToolTest(Sandbox):
+    """check_triggers must agree with the offline replay, so the model and the replay share one rulebook."""
+    EXPECTED_TRIGGER = {"ASK": "T1", "GUARD": "T6", "RECOVER": "T7", "SILENT": None}
+
+    def assess_then_replay(self, edit=None):
+        if edit:
+            self.edit_memory(*edit)
+        reset(self.root)
+        pairs = {}
+        for name in SCENARIOS:
+            event = json.loads((self.root / "inbox" / "charges" / f"{name}.json").read_text(encoding="utf-8"))
+            os.environ["SUBGUARD_DATA"] = str(self.root)
+            os.environ["DEMO_TODAY"] = event_day(event).isoformat()
+            if event.get("variant"):
+                os.environ["SUBGUARD_VARIANT"] = event["variant"]
+            assessment = json.loads(check_triggers.invoke({"event": event}))
+            os.environ.pop("SUBGUARD_VARIANT", None)
+            pairs[name] = (assessment, run_one(name, self.root))
+        return pairs
+
+    def test_agrees_with_replay_on_every_scenario(self):
+        for name, (assessment, replay) in self.assess_then_replay().items():
+            top = assessment["triggers"][0]["id"] if assessment["triggers"] else None
+            if replay["decision"] == "ACT":
+                self.assertIn(top, ("T2", "T4", "T5"), name)
+                self.assertEqual(assessment["triggers"][0]["name"], replay["reason"], name)
+            else:
+                self.assertEqual(top, self.EXPECTED_TRIGGER[replay["decision"]], name)
+            if replay["decision"] == "SILENT":
+                self.assertEqual(assessment["silence"][0]["reason"], replay["reason"], name)
+
+    def test_refund_minimum_reaches_the_tool(self):
+        assessment, replay = self.assess_then_replay(("| `refund_inquiry_min_krw` | 5000 |", "| `refund_inquiry_min_krw` | 20000 |"))["s5-duplicate"]
+        self.assertEqual(assessment["triggers"][0]["facts"]["refund_eligible"], False)
+        self.assertEqual(replay["decision"], "HOLD")
+
+
 class EvaluateTest(Sandbox):
     """The eval harness itself, with a scripted model instead of a real one."""
 
@@ -211,6 +248,9 @@ class EvaluateTest(Sandbox):
         self.assertEqual(parse_decision("설명\nDECISION: GUARD ESSENTIAL_AT_RISK"), ("GUARD", "ESSENTIAL_AT_RISK"))
         self.assertEqual(parse_decision("**DECISION:** `SILENT` `SILENT_KNOWN_ACTIVE`"), ("SILENT", "SILENT_KNOWN_ACTIVE"))
         self.assertEqual(parse_decision("결론 없음"), (None, None))
+        self.assertEqual(parse_decision("DECISION: RECOVER T7_BACKUP_GAP"), ("RECOVER", "BACKUP_GAP"))
+        self.assertEqual(parse_decision("DECISION: ASK T2 TRIAL_ENDING"), ("ASK", "TRIAL_ENDING"))
+        self.assertEqual(message_text([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]), "a\nb")
 
     def test_harness_compares_with_replay(self):
         class Scripted(BaseChatModel):

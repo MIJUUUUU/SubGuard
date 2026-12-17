@@ -100,6 +100,16 @@ def search_receipts(query: str, days: int = 400) -> str:
 
 
 @tool
+def check_triggers(event: dict) -> str:
+    """Compute the §5 triggers (T1–T7) and silence conditions for one input event from the ledger, logs and AGENTS.md values.
+
+    Pass the event exactly as received. Use its result instead of comparing amounts, dates or thresholds yourself.
+    """
+    from .rules import assess  # rules imports this module
+    return json.dumps(assess(event), ensure_ascii=False)
+
+
+@tool
 def get_usage_stats(service_id: str, days: int = 30) -> str:
     """Count service usage in the requested lookback window; return last use and used/unused verdict."""
     cutoff = today().toordinal() - days

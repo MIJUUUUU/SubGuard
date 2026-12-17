@@ -32,15 +32,20 @@ def main() -> None:
         print("Demo data reset")
         return
     if args.command == "eval":
-        from .evaluate import evaluate, print_report
+        from .evaluate import evaluate, is_auth_error, print_report
         check_api_key(parser)
-        print_report(evaluate(None if args.scenario == "all" else [args.scenario]))
+        try:
+            print_report(evaluate(None if args.scenario == "all" else [args.scenario]))
+        except Exception as error:
+            if not is_auth_error(error):
+                raise
+            parser.exit(1, "API 키 인증에 실패했습니다(401). .env의 키가 대시보드의 키와 같은지 확인하세요.\n")
         return
     if args.command == "agent":
         if args.scenario == "all":
             parser.error("agent needs one scenario name")
         from langgraph.types import Command
-        from .agent import build_agent
+        from .agent import agent_input, build_agent
         check_api_key(parser)
         seed()
         event = json.loads((ROOT / "inbox" / "charges" / f"{args.scenario}.json").read_text())
@@ -49,7 +54,7 @@ def main() -> None:
         os.environ["DEMO_TODAY"] = event_day(event).isoformat()
         agent = build_agent()
         config = {"configurable": {"thread_id": f"live-{args.scenario}"}, "run_name": args.scenario}
-        result = agent.invoke({"messages": [{"role": "user", "content": json.dumps(event, ensure_ascii=False)}]}, config=config)
+        result = agent.invoke({"messages": [{"role": "user", "content": agent_input(event)}]}, config=config)
         while result.get("__interrupt__"):
             card = result["__interrupt__"][0].value
             print(json.dumps(card, ensure_ascii=False, indent=2))
