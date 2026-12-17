@@ -26,16 +26,25 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="SubGuard local scenario replay")
     parser.add_argument("command", choices=["run", "reset", "agent", "eval"])
     parser.add_argument("scenario", nargs="?", default="all", choices=["all", *SCENARIOS])
+    parser.add_argument("--runs", type=int, default=1, help="eval only: repeat the evaluation and summarize (default 1)")
     args = parser.parse_args()
     if args.command == "reset":
         reset()
         print("Demo data reset")
         return
     if args.command == "eval":
-        from .evaluate import evaluate, is_auth_error, print_report
+        from .evaluate import evaluate, evaluate_repeated, is_auth_error, print_report, print_summary
+        if args.runs < 1:
+            parser.error("--runs must be at least 1")
         check_api_key(parser)
+        names = None if args.scenario == "all" else [args.scenario]
         try:
-            print_report(evaluate(None if args.scenario == "all" else [args.scenario]))
+            if args.runs == 1:
+                print_report(evaluate(names))
+            else:
+                def progress(done, report):
+                    print(f"  {done}/{args.runs}회 완료: 판단 일치율 {report['decision_accuracy']:.0%}", flush=True)
+                print_summary(evaluate_repeated(args.runs, names, progress=progress))
         except Exception as error:
             if not is_auth_error(error):
                 raise

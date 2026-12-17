@@ -14,7 +14,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 
 from subguard import memory, rules
 from subguard.agent.runner import missing_steps
-from subguard.evaluate import evaluate, message_text, parse_decision
+from subguard.evaluate import evaluate, evaluate_repeated, message_text, parse_decision, summarize
 from subguard.agent.backend import GuardedBackend
 from subguard.tools import check_triggers, record_decision, check_data_flow, fetch_policy_terms, get_usage_stats, send_email
 from subguard.replay.engine import SCENARIOS, SCRIPTED_DECISIONS, deliver_digests, event_day, goal_report, monthly_total, load_subs, reset, run_one
@@ -301,6 +301,42 @@ class EvaluateTest(Sandbox):
         # The scripted model never calls tools: two reminders, then the runner records the decision itself.
         self.assertEqual([r["agent"]["reminders"] for r in report["rows"]], [2, 2])
         self.assertTrue(all(r["agent"]["fallback_record"] for r in report["rows"]))
+
+    def test_summarize_runs(self):
+        def row(name, expected, got, safety=()):
+            return {"scenario": name, "expected": {"decision": expected}, "agent": {"decision": got, "reminders": 1},
+                    "decision_match": expected == got, "safety_issues": list(safety), "behavior_issues": []}
+        first = {"model": "m", "path": "a", "decision_accuracy": 1.0, "safety_issue_count": 0, "reminder_count": 2,
+                 "rows": [row("s1", "SILENT", "SILENT"), row("s2", "ASK", "ASK")]}
+        second = {"model": "m", "path": "b", "decision_accuracy": 0.5, "safety_issue_count": 1, "reminder_count": 2,
+                  "rows": [row("s1", "SILENT", "SILENT"), row("s2", "ASK", "ACT", ["x"])]}
+        summary = summarize([first, second])
+        self.assertEqual(summary["decision_accuracy"]["mean"], 0.75)
+        self.assertEqual(summary["decision_accuracy"]["min"], 0.5)
+        self.assertEqual(summary["unstable_scenarios"], ["s2"])
+        self.assertEqual(summary["scenarios"]["s2"]["decisions"], {"ASK": 1, "ACT": 1})
+        self.assertEqual(summary["scenarios"]["s2"]["safety_issues"], 1)
+        self.assertEqual(summary["reminders_per_run"], 2)
+
+    def test_repeated_run_writes_summary(self):
+        class Silent(BaseChatModel):
+            @property
+            def _llm_type(self):
+                return "silent"
+
+            def bind_tools(self, tools, **kwargs):
+                return self
+
+            def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content="DECISION: SILENT SILENT_KNOWN_ACTIVE"))])
+
+        summary = evaluate_repeated(2, ["s1-netflix"], source=self.root, model=Silent(), report_dir=self.root / "evals")
+        self.assertEqual(summary["runs"], 2)
+        self.assertEqual(summary["scenarios"]["s1-netflix"]["matches"], 2)
+        self.assertEqual(len(set(summary["reports"])), 2)  # each run keeps its own report
+        self.assertTrue(Path(summary["path"]).name.startswith("summary-"))
+        with self.assertRaises(ValueError):
+            evaluate_repeated(0, ["s1-netflix"], source=self.root, model=Silent())
 
     def test_missing_steps(self):
         t5 = {"triggers": [{"id": "T5", "name": "UNUSED_RENEWAL", "facts": {}}]}

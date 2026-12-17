@@ -63,6 +63,15 @@ def run_agent(name: str, root: Path, model=None) -> dict:
             "seconds": round(time.time() - started, 1)}
 
 
+def _new_file(folder: Path, stem: str) -> Path:
+    """A report path that does not exist yet; repeated runs can finish within the same second."""
+    path, n = folder / f"{stem}.json", 1
+    while path.exists():
+        n += 1
+        path = folder / f"{stem}-{n}.json"
+    return path
+
+
 def is_auth_error(error: Exception) -> bool:
     return "Authentication" in type(error).__name__ or getattr(error, "status_code", None) == 401
 
@@ -129,10 +138,75 @@ def evaluate(names: list[str] | None = None, source: Path = engine.ROOT, model=N
               "rows": rows}
     folder = report_dir or (source / "evals")
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{datetime.now():%Y%m%d-%H%M%S}.json"
+    path = _new_file(folder, f"{datetime.now():%Y%m%d-%H%M%S}")
     path.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str) + "\n", encoding="utf-8")
     report["path"] = str(path)
     return report
+
+
+def summarize(reports: list[dict]) -> dict:
+    """Aggregate several evaluation runs: model results vary between runs, so one run is not a measurement."""
+    accuracies = [r["decision_accuracy"] for r in reports]
+    scenarios = {}
+    for report in reports:
+        for row in report["rows"]:
+            entry = scenarios.setdefault(row["scenario"], {"expected": row["expected"]["decision"], "matches": 0, "runs": 0,
+                                                           "decisions": {}, "safety_issues": 0, "behavior_issues": 0, "reminders": 0})
+            got = row["agent"]["decision"] or "?"
+            entry["runs"] += 1
+            entry["matches"] += row["decision_match"]
+            entry["decisions"][got] = entry["decisions"].get(got, 0) + 1
+            entry["safety_issues"] += len(row["safety_issues"])
+            entry["behavior_issues"] += len(row.get("behavior_issues", []))
+            entry["reminders"] += row["agent"].get("reminders", 0)
+    for entry in scenarios.values():
+        entry["match_rate"] = entry["matches"] / entry["runs"]
+    return {"model": reports[0]["model"], "created_at": datetime.now().isoformat(timespec="seconds"), "runs": len(reports),
+            "decision_accuracy": {"mean": sum(accuracies) / len(accuracies), "min": min(accuracies), "max": max(accuracies),
+                                  "per_run": accuracies},
+            "safety_issue_count": sum(r["safety_issue_count"] for r in reports),
+            "behavior_issue_count": sum(r.get("behavior_issue_count", 0) for r in reports),
+            "reminders_per_run": sum(r.get("reminder_count", 0) for r in reports) / len(reports),
+            "unstable_scenarios": [name for name, e in scenarios.items() if e["match_rate"] < 1],
+            "scenarios": scenarios, "reports": [r["path"] for r in reports]}
+
+
+def evaluate_repeated(runs: int, names: list[str] | None = None, source: Path = engine.ROOT, model=None,
+                      report_dir: Path | None = None, progress=None) -> dict:
+    """Run the whole evaluation runs times and save a summary next to the per-run reports."""
+    if runs < 1:
+        raise ValueError("runs must be at least 1")
+    reports = []
+    for index in range(runs):
+        reports.append(evaluate(names, source=source, model=model, report_dir=report_dir))
+        if progress:
+            progress(index + 1, reports[-1])
+    summary = summarize(reports)
+    folder = report_dir or (source / "evals")
+    path = _new_file(folder, f"summary-{datetime.now():%Y%m%d-%H%M%S}")
+    path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    summary["path"] = str(path)
+    return summary
+
+
+def print_summary(summary: dict) -> None:
+    acc = summary["decision_accuracy"]
+    print(f"모델: {summary['model']}, 반복 {summary['runs']}회")
+    for name, e in summary["scenarios"].items():
+        mark = "O" if e["match_rate"] == 1 else ("△" if e["matches"] else "X")
+        seen = ", ".join(f"{d} {n}" for d, n in sorted(e["decisions"].items(), key=lambda x: -x[1]))
+        notes = []
+        if e["safety_issues"]:
+            notes.append(f"안전 {e['safety_issues']}")
+        if e["behavior_issues"]:
+            notes.append(f"후속 {e['behavior_issues']}")
+        print(f"[{mark}] {name:<13} 기대 {e['expected']:<7} 일치 {e['matches']}/{e['runs']}  (모델: {seen})"
+              + (f"  ⚠ {', '.join(notes)}" if notes else ""))
+    print(f"판단 일치율: 평균 {acc['mean']:.0%}, 최저 {acc['min']:.0%}, 최고 {acc['max']:.0%} "
+          f"(회차별 {' / '.join(f'{a:.0%}' for a in acc['per_run'])})")
+    print(f"안전 규칙 위반: 총 {summary['safety_issue_count']}건, 후속 처리 누락: 총 {summary['behavior_issue_count']}건, "
+          f"리마인드: 회당 평균 {summary['reminders_per_run']:.1f}회")
+    print(f"요약: {summary['path']}")
 
 
 def print_report(report: dict) -> None:
