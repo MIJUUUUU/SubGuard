@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent / "data"
+ROOT = Path(__file__).resolve().parents[2] / "data"
 
 
 def _write(path: Path, value) -> None:
@@ -22,11 +22,12 @@ def seed(root: Path = ROOT) -> None:
         ("perplexity-pro", "Perplexity Pro", "PERPLEXITY", 27000, "2026-12-15", "trial", False, False),
         ("coupang-wow", "쿠팡와우", "COUPANG WOW", 4990, "2026-12-16", "active", False, False),
     ]
+    policy_files = {"icloud-200": "apple", "youtube-premium": "google-play"}  # billed through a store's policy
     subs = []
     for sid, name, merchant, amount, next_date, status, essential, keep in base:
         subs.append(dict(id=sid, name=name, merchant_patterns=[merchant], amount_krw=amount,
                          cycle="monthly", next_charge_at=next_date, billing_channel="apple" if sid == "icloud-200" else "web",
-                         status=status, confidence=1.0, confirmed_by_user=True, keep=keep, keep_reason=None,
+                         status=status, policy=policy_files.get(sid, sid), confidence=1.0, confirmed_by_user=True, keep=keep, keep_reason=None,
                          essential=essential, essential_reason="사진·문서 백업" if essential else None,
                          data_at_risk=False, last_successful_charge="2026-12-02" if essential else None,
                          evidence=[], last_seen_charge=None, usage_14d=0, last_used_at=None))

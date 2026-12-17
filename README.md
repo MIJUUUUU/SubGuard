@@ -6,21 +6,28 @@
 
 ```text
 subguard/
-  agent.py       Deep Agents 조립: 시스템 프롬프트, 메모리, 서브에이전트 3종, interrupt_on
-  backend.py     파일 쓰기 가드: AGENTS.md는 §4·§5·§6 행 추가만, 근거 폴더는 읽기 전용, decisions/outbox는 append-only
-  memory.py      AGENTS.md 표 읽기·행 추가 (리플레이와 가드가 공유)
-  prompts.py     첨부 system_prompt.md의 SYSTEM_PROMPT 및 서브에이전트 프롬프트
-  tools.py       7개 도메인 도구
-  approval.py    오프라인 모델로 실제 interrupt/Command(resume) 검증
-  cli.py         규칙 기반 리플레이: AGENTS.md 수치로 판단·실행·감사 로그
-  fixtures.py    데모 데이터 생성
-tests/           시나리오·개인화(E1~E5)·파일 가드 테스트
-data/
-  AGENTS.base.md 원본 메모리 (실험은 이 파일을 고친다)
-  inbox/charges/, receipts/, policies/, usage_logs/
-  variants/2c/  과거 백업 중단 상태
+  cli.py           명령줄: run / reset / agent
+  config.py        .env 읽기
+  memory.py        AGENTS.md 표 읽기·행 추가 (두 경로가 공유)
+  tools.py         7개 도메인 도구 + 하루 1회 알림 묶음(daily_batch)
+  agent/           실제 모델 경로
+    builder.py     Deep Agents 조립: 시스템 프롬프트, 메모리, 서브에이전트 3종, interrupt_on
+    prompts.py     첨부 system_prompt.md의 SYSTEM_PROMPT 및 서브에이전트 프롬프트
+    backend.py     파일 쓰기 가드: AGENTS.md는 §4·§5·§6 행 추가만, 근거 폴더는 읽기 전용,
+                   decisions/outbox/notifications는 append-only
+  replay/          오프라인 재생 경로 (API 키 불필요, 결과 재현 가능)
+    engine.py      규칙 기반 판단: AGENTS.md 수치로 판단·실행·감사 로그
+    approval.py    오프라인 모델로 실제 interrupt/Command(resume) 검증
+    fixtures.py    데모 데이터 생성
+tests/             시나리오·개인화(E1~E5)·도구·알림·파일 가드 테스트
+scripts/           Fasoo DRM 환경 복구 스크립트
+data/              에이전트 작업 폴더 (에이전트에게는 / 로 보임)
+  AGENTS.base.md   원본 메모리 (실험은 이 파일을 고친다)
+  inbox/charges/, receipts/, policies/
+  usage_logs/      월별 *.jsonl (전부 읽고, 오늘 이후 기록은 무시)
+  variants/2c/     과거 백업 중단 상태
   AGENTS.md, subscriptions.json, notifications.jsonl,
-  drafts/, outbox/, decisions/, traces/  실행 후 생성 (git에 넣지 않음)
+  drafts/, outbox/, decisions/, traces/   실행 후 생성 (git에 넣지 않음)
 ```
 
 ## 설치
@@ -42,13 +49,13 @@ Anthropic을 쓰면 `.[anthropic]`, `ANTHROPIC_API_KEY`, `SUBGUARD_MODEL=anthrop
 ## 실행
 
 ```bash
-export DEMO_TODAY=2026-12-13
+export DEMO_TODAY=2026-12-13  # 선택: 각 시나리오는 이벤트의 날짜(today/posted_at)를 오늘로 씁니다
 .venv/bin/python -m subguard.cli run all
 ```
 
 `run all`은 데모 장부와 메모리를 초기화한 뒤 시나리오 1 → 2 → 사용자 확인 → 2-B → 2-C → 3 → 4 → 다음 회차 → 5 순서로 실행합니다. 개별 실행은 `run s3-trial`처럼 호출합니다. `reset`은 데모 실행 산출물과 장부를 초기 상태로 되돌립니다. `SUBGUARD_DATA`로 데이터 폴더를 바꿀 수 있습니다. 7개 구독의 예상 월 합계는 밀리 확인 후 81,490원, 무료체험 해지 승인 후 54,490원입니다.
 
-오프라인 재생은 시나리오 이름이 아니라 이벤트 종류(`charge`, `manual`, `daily_sweep`)별 규칙으로 판단합니다. 수치는 `AGENTS.md` §3, 지키는 서비스와 **필수** 표시는 §4, 거절 이력은 §5에서 읽습니다. 스크립트로 정해 둔 것은 승인 카드에 대한 사용자 응답(`cli.py`의 `SCRIPTED_DECISIONS`)뿐이고, 응답이 없는 카드는 대기 상태로 남습니다. 거절된 카드는 판단 `ACT`에 `outcome: rejected`로 기록됩니다. 이 리플레이는 **실제 Deep Agents 그래프**에서 `submit_cancellation` 및 `send_email` 호출을 중단시킵니다. 승인 전 `outbox/` 스냅샷이 같음을 검증하고 `Command(resume={"decisions": [...]})`로 승인 또는 거절을 적용합니다. `traces/*.json`에는 입력, 근거, 도구 호출, 승인 카드, 재개 결정, 최종 행동이 담깁니다. `decisions/*.md`는 모든 판단의 간단한 감사 기록입니다. `outbox/*.json`은 실제 발송이나 서비스 해지가 아닌 로컬 실행 결과입니다.
+오프라인 재생은 시나리오 이름이 아니라 이벤트 종류(`charge`, `manual`, `daily_sweep`)별 규칙으로 판단합니다. 수치는 `AGENTS.md` §3, 지키는 서비스와 **필수** 표시는 §4, 거절 이력은 §5에서 읽습니다. 스크립트로 정해 둔 것은 승인 카드에 대한 사용자 응답(`replay/engine.py`의 `SCRIPTED_DECISIONS`)뿐이고, 응답이 없는 카드는 대기 상태로 남습니다. 거절된 카드는 판단 `ACT`에 `outcome: rejected`로 기록됩니다. 이 리플레이는 **실제 Deep Agents 그래프**에서 `submit_cancellation` 및 `send_email` 호출을 중단시킵니다. 승인 전 `outbox/` 스냅샷이 같음을 검증하고 `Command(resume={"decisions": [...]})`로 승인 또는 거절을 적용합니다. `traces/*.json`에는 입력, 근거, 도구 호출, 승인 카드, 재개 결정, 최종 행동이 담깁니다. `decisions/*.md`는 모든 판단의 간단한 감사 기록입니다. `AGENTS.md`의 `daily_batch`가 true면 결제·점검 알림은 `notifications.jsonl`에 쌓였다가 날짜별 묶음 하나로 나갑니다. 사용자의 말에 대한 답(예: 차단 요청에 대한 경고)은 바로 나갑니다. 장부의 `policy` 항목은 어떤 약관 파일을 읽을지 정합니다(iCloud+ → `policies/apple.md`). `outbox/*.json`은 실제 발송이나 서비스 해지가 아닌 로컬 실행 결과입니다.
 
 ## 개인화 실험과 테스트
 

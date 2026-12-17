@@ -6,8 +6,8 @@ from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.types import Command
 
-from .agent import build_agent
-from .tools import data_dir
+from ..agent import build_agent
+from ..tools import data_dir
 
 
 class ApprovalModel(BaseChatModel):
