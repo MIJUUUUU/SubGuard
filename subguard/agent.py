@@ -3,13 +3,13 @@ import os
 from pathlib import Path
 
 from deepagents import create_deep_agent
-from deepagents.backends import FilesystemBackend
 from langgraph.checkpoint.memory import MemorySaver
 
 from .prompts import SYSTEM_PROMPT, CHARGE_IDENTIFIER_PROMPT, USAGE_AUDITOR_PROMPT, POLICY_ANALYST_PROMPT
 from .tools import (search_receipts, get_usage_stats, check_data_flow, fetch_policy_terms,
                     notify_user, send_email, submit_cancellation, data_dir)
 from .config import load_env
+from .backend import GuardedBackend
 
 SUBAGENTS = [
     {"name": "charge-identifier", "description": "Identify a card charge from receipts, read only.", "system_prompt": CHARGE_IDENTIFIER_PROMPT, "tools": [search_receipts]},
@@ -33,7 +33,7 @@ def build_agent(model=None, checkpointer=None):
                notify_user, send_email, submit_cancellation],
         subagents=SUBAGENTS,
         memory=["/AGENTS.md"],
-        backend=FilesystemBackend(root_dir=str(data_dir()), virtual_mode=True),
+        backend=GuardedBackend(root_dir=str(data_dir()), virtual_mode=True),
         interrupt_on=INTERRUPT_ON,
         checkpointer=checkpointer or MemorySaver(),
         name="SubGuard",

@@ -7,17 +7,20 @@
 ```text
 subguard/
   agent.py       Deep Agents 조립: 시스템 프롬프트, 메모리, 서브에이전트 3종, interrupt_on
+  backend.py     파일 쓰기 가드: AGENTS.md는 §4·§5·§6 행 추가만, 근거 폴더는 읽기 전용, decisions/outbox는 append-only
+  memory.py      AGENTS.md 표 읽기·행 추가 (리플레이와 가드가 공유)
   prompts.py     첨부 system_prompt.md의 SYSTEM_PROMPT 및 서브에이전트 프롬프트
   tools.py       7개 도메인 도구
   approval.py    오프라인 모델로 실제 interrupt/Command(resume) 검증
-  cli.py         시나리오 판단·실행·감사 로그
+  cli.py         규칙 기반 리플레이: AGENTS.md 수치로 판단·실행·감사 로그
   fixtures.py    데모 데이터 생성
+tests/           시나리오·개인화(E1~E5)·파일 가드 테스트
 data/
-  AGENTS.md      실행 중 갱신되는 사용자 메모리
-  AGENTS.base.md 재실행용 원본 메모리
-  subscriptions.json, inbox/charges/, receipts/, policies/, usage_logs/
+  AGENTS.base.md 원본 메모리 (실험은 이 파일을 고친다)
+  inbox/charges/, receipts/, policies/, usage_logs/
   variants/2c/  과거 백업 중단 상태
-  drafts/, outbox/, decisions/, traces/  실행 후 생성
+  AGENTS.md, subscriptions.json, notifications.jsonl,
+  drafts/, outbox/, decisions/, traces/  실행 후 생성 (git에 넣지 않음)
 ```
 
 ## 설치
@@ -34,7 +37,7 @@ python3.11 -m venv .venv
 # 프로젝트 .env의 OPENAI_API_KEY= 뒤에 키 입력
 ```
 
-Anthropic을 쓰면 `.[anthropic]`, `ANTHROPIC_API_KEY`, `SUBGUARD_MODEL=anthropic:claude-sonnet-4-6`을 설정합니다. `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY=...`는 선택 사항입니다.
+Anthropic을 쓰면 `.[anthropic]`, `ANTHROPIC_API_KEY`, `SUBGUARD_MODEL=anthropic:claude-sonnet-5-5`을 설정합니다. `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY=...`는 선택 사항입니다.
 
 ## 실행
 
@@ -45,7 +48,27 @@ export DEMO_TODAY=2026-12-13
 
 `run all`은 데모 장부와 메모리를 초기화한 뒤 시나리오 1 → 2 → 사용자 확인 → 2-B → 2-C → 3 → 4 → 다음 회차 → 5 순서로 실행합니다. 개별 실행은 `run s3-trial`처럼 호출합니다. `reset`은 데모 실행 산출물과 장부를 초기 상태로 되돌립니다. `SUBGUARD_DATA`로 데이터 폴더를 바꿀 수 있습니다. 7개 구독의 예상 월 합계는 밀리 확인 후 81,490원, 무료체험 해지 승인 후 54,490원입니다.
 
-오프라인 재생은 입력과 `AGENTS.md` 수치에 따라 판단하며, **실제 Deep Agents 그래프**에서 `submit_cancellation` 및 `send_email` 호출을 중단시킵니다. 승인 전 `outbox/` 스냅샷이 같음을 검증하고 `Command(resume={"decisions": [...]})`로 승인 또는 거절을 적용합니다. `traces/*.json`에는 입력, 근거, 도구 호출, 승인 카드, 재개 결정, 최종 행동이 담깁니다. `decisions/*.md`는 모든 판단의 간단한 감사 기록입니다. `outbox/*.json`은 실제 발송이나 서비스 해지가 아닌 로컬 실행 결과입니다.
+오프라인 재생은 시나리오 이름이 아니라 이벤트 종류(`charge`, `manual`, `daily_sweep`)별 규칙으로 판단합니다. 수치는 `AGENTS.md` §3, 지키는 서비스와 **필수** 표시는 §4, 거절 이력은 §5에서 읽습니다. 스크립트로 정해 둔 것은 승인 카드에 대한 사용자 응답(`cli.py`의 `SCRIPTED_DECISIONS`)뿐이고, 응답이 없는 카드는 대기 상태로 남습니다. 거절된 카드는 판단 `ACT`에 `outcome: rejected`로 기록됩니다. 이 리플레이는 **실제 Deep Agents 그래프**에서 `submit_cancellation` 및 `send_email` 호출을 중단시킵니다. 승인 전 `outbox/` 스냅샷이 같음을 검증하고 `Command(resume={"decisions": [...]})`로 승인 또는 거절을 적용합니다. `traces/*.json`에는 입력, 근거, 도구 호출, 승인 카드, 재개 결정, 최종 행동이 담깁니다. `decisions/*.md`는 모든 판단의 간단한 감사 기록입니다. `outbox/*.json`은 실제 발송이나 서비스 해지가 아닌 로컬 실행 결과입니다.
+
+## 개인화 실험과 테스트
+
+`AGENTS.md` 끝의 E1~E5는 한 줄을 바꾸면 판단이 바뀌는지 보는 실험입니다. `run all`은 `AGENTS.md`를 `AGENTS.base.md`로 되돌리므로, 실험할 때는 `AGENTS.base.md`를 고친 뒤 `run all`을 실행합니다.
+
+| 실험 | 결과 |
+| --- | --- |
+| E1 §4에 쿠팡와우 추가 | s4: `SILENT (SILENT_KEEP_SERVICE)`, 12/16 결제 예고만 남음 |
+| E2 `notify_min_amount_krw` 10000 | s2: `SILENT (SILENT_BY_THRESHOLD)`, 밀리는 확인 대기로 장부에만 기록 |
+| E3 `refund_inquiry_min_krw` 20000 | s5: `HOLD (REFUND_BELOW_MIN)`, 메일 없음 |
+| E4 `trial_lead_days` 5 | s3: `ACT`, trace에 `should_have_intervened_at: 2026-12-10`, `late_by_days: 3` |
+| E5 iCloud+ **필수** 표시 제거 | s2b: GUARD 대신 해지 승인 카드(`ACT`, 대기). 승인해도 장부의 `essential` 플래그 때문에 도구가 거부 |
+
+```bash
+.venv/bin/python -m unittest discover tests
+```
+
+임시 폴더에서 9개 시나리오, E1~E5, 파일 가드를 검증하며 `data/`는 건드리지 않습니다.
+
+## 모델 경로
 
 API 키가 있으면 모델이 판단하는 경로도 실행할 수 있습니다.
 
@@ -53,13 +76,15 @@ API 키가 있으면 모델이 판단하는 경로도 실행할 수 있습니다
 .venv/bin/python -m subguard.cli agent s3-trial
 ```
 
-이 경로는 터미널에서 승인·수정·거절을 받아 같은 스레드에서 재개합니다. 모델의 자율 판단은 비결정적이므로 재현 가능한 시나리오 검증에는 `run all`을 사용합니다.
+이 경로는 터미널에서 승인·수정·거절을 받아 같은 스레드에서 재개합니다. 모델이 프롬프트를 어기더라도 `GuardedBackend`가 §2 목표·§3 수치 수정, 근거 파일 덮어쓰기, 판단 로그 수정, 파일 삭제를 거부합니다. 모델의 자율 판단은 비결정적이므로 재현 가능한 시나리오 검증에는 `run all`을 사용합니다.
 
 ## 데모 데이터에 대한 메모
 
 첨부 문서에는 충돌이 있습니다. 쿠팡와우 가격은 4,990원인데 원본 `AGENTS.md`의 `unused_min_monthly_krw`는 5,000원이라 미사용 해지 제안이 성립하지 않습니다. 시나리오 4를 실행할 수 있도록 **데모 메모리의 해당 값만 4,990원**으로 조정했습니다. 판단 코드는 수치를 하드코딩하지 않고 `data/AGENTS.md` 표에서 읽습니다.
 
 첨부 `AGENTS.md`에는 쿠팡와우 거절과 밀리의 서재 확인이 이미 기록돼 있어 시나리오의 초기 상태와 맞지 않습니다. `AGENTS.base.md`에서는 그 두 행을 제외했고, 거절 시 §4·§5가 실제로 갱신됩니다. 밀리의 서재는 ASK 상태로 남기며 별도 사용자 확인 전에는 확정하지 않습니다. 모든 정책과 연락처는 `example.invalid` 데모 스냅샷이므로 실제 서비스 약관이나 발송처로 사용하지 않습니다.
+
+`AGENTS.base.md` §3에는 갱신 임박 기준 `renewal_lead_days`(3일, G3 목표에서 가져옴)를 추가했습니다. 이전 코드에 하드코딩돼 있던 값입니다. YouTube 첫 결제일은 12/10으로 두었습니다. 시스템 프롬프트 T4의 '7일 내 2회' 조건을 12/13 중복 결제가 실제로 만족하게 하기 위해서입니다.
 
 원본에는 7개 구독의 전체 금액 내역이 없어 멜론의 데모 금액을 7,900원으로 두었습니다. 이 값으로 밀리 식별 후 월 81,490원, 승인된 해지 후 54,490원을 재현합니다.
 
@@ -73,3 +98,5 @@ API 키가 있으면 모델이 판단하는 경로도 실행할 수 있습니다
 .venv/bin/python scripts/repair_fasoo_venv.py
 .venv/bin/python -m subguard.cli run all
 ```
+
+프로젝트 루트에 `subguard.egg-info/`가 생겨 같은 오류가 나면 그 폴더를 지우면 됩니다. 설치 때마다 다시 생기는 생성물이라 git에는 넣지 않습니다.

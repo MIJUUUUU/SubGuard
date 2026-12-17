@@ -2,3 +2,14 @@
 __pycache__/
 *.pyc
 .env
+*.egg-info/
+*.fasoo-backup
+
+# Demo run outputs (regenerate with: python -m subguard.cli run all)
+data/AGENTS.md
+data/subscriptions.json
+data/notifications.jsonl
+data/decisions/
+data/drafts/
+data/outbox/
+data/traces/

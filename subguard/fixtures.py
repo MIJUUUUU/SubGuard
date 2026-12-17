@@ -12,11 +12,13 @@ def _write(path: Path, value) -> None:
 
 
 def seed(root: Path = ROOT) -> None:
+    if not (root / "AGENTS.md").exists() and (root / "AGENTS.base.md").exists():
+        (root / "AGENTS.md").write_text((root / "AGENTS.base.md").read_text(encoding="utf-8"), encoding="utf-8")
     base = [
         ("netflix", "넷플릭스", "NETFLIX.COM", 13500, "2026-12-12", "active", False, True),
         ("melon", "멜론", "MELON", 7900, "2026-12-25", "active", False, True),
         ("icloud-200", "iCloud+ 200GB", "APPLE.COM/BILL", 3300, "2027-01-02", "active", True, True),
-        ("youtube-premium", "YouTube Premium", "GOOGLE *YouTubePremium", 14900, "2027-01-03", "active", False, False),
+        ("youtube-premium", "YouTube Premium", "GOOGLE *YouTubePremium", 14900, "2027-01-10", "active", False, False),
         ("perplexity-pro", "Perplexity Pro", "PERPLEXITY", 27000, "2026-12-15", "trial", False, False),
         ("coupang-wow", "쿠팡와우", "COUPANG WOW", 4990, "2026-12-16", "active", False, False),
     ]
@@ -34,7 +36,7 @@ def seed(root: Path = ROOT) -> None:
         "s2-apple": dict(event="charge", event_id="chg-2026-12-12-apple", received_at="2026-12-12T09:12:00+09:00", merchant_raw="APPLE.COM/BILL", amount_krw=9900, card_last4="1234", posted_at="2026-12-12"),
         "s2-confirm": dict(event="manual", event_id="manual-2026-12-13-millie-confirm", service_id="millie", message="맞아, APPLE.COM/BILL 9,900원은 밀리의 서재야", today="2026-12-13"),
         "s2b-guard": dict(event="manual", event_id="manual-icloud-block", service_id="icloud-200", message="APPLE.COM/BILL 3,300원 결제 차단해 줘"),
-        "s2c-recover": dict(event="daily_sweep", event_id="sweep-recover-2026-12-13", today="2026-12-13", variant="2c"),
+        "s2c-recover": dict(event="daily_sweep", event_id="sweep-recover-2026-12-13", today="2026-12-13", service_id="icloud-200", variant="2c"),
         "s3-trial": dict(event="daily_sweep", event_id="sweep-trial-2026-12-13", today="2026-12-13", service_id="perplexity-pro"),
         "s4-reject": dict(event="daily_sweep", event_id="sweep-wow-2026-12-13", today="2026-12-13", service_id="coupang-wow"),
         "s4b-next": dict(event="daily_sweep", event_id="sweep-wow-2026-12-14", today="2026-12-14", service_id="coupang-wow"),
@@ -65,7 +67,7 @@ def seed(root: Path = ROOT) -> None:
     for day in range(1, 13):
         logs.append(dict(service_id="netflix", at=f"2026-12-{day:02d}T20:00:00+09:00", action="used"))
     logs += [dict(service_id="icloud-200", at="2026-12-13T08:41:00+09:00", action="backup_success", covers=["사진 보관함", "메모", "문서"]),
-             dict(service_id="youtube-premium", at="2026-12-03T10:40:00+09:00", action="charge", merchant="GOOGLE *YouTubePremium", amount_krw=14900)]
+             dict(service_id="youtube-premium", at="2026-12-10T10:40:00+09:00", action="charge", merchant="GOOGLE *YouTubePremium", amount_krw=14900)]
     _write(root / "usage_logs" / "2026-12.jsonl", "\n".join(json.dumps(row, ensure_ascii=False) for row in logs) + "\n")
     variant = [dict(s, status="canceled", data_at_risk=True, last_successful_charge="2026-09-02") if s["id"] == "icloud-200" else s for s in subs]
     _write(root / "variants" / "2c" / "subscriptions.json", variant)
