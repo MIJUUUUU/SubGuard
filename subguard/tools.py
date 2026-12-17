@@ -88,7 +88,7 @@ def fetch_policy_terms(service_id: str, topic: str = "cancel") -> str:
 def notify_user(message: str, buttons: list[str] | None = None) -> str:
     """Write a concise notification to notifications.jsonl. At most three lines."""
     if len(message.splitlines()) > 3:
-        raise ValueError("Notification exceeds three lines")
+        return json.dumps({"status": "refused", "error": "알림은 3줄 이내여야 합니다."}, ensure_ascii=False)
     path = data_dir() / "notifications.jsonl"
     with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps({"at": today().isoformat(), "message": message, "buttons": buttons or []}, ensure_ascii=False) + "\n")
@@ -106,8 +106,9 @@ def submit_cancellation(service_id: str, reason: str, effective: str = "immediat
     """Approval required. Record a cancellation request in local outbox."""
     subscriptions = json.loads((data_dir() / "subscriptions.json").read_text(encoding="utf-8"))
     target = next((s for s in subscriptions if s["id"] == service_id), None)
+    # Refusals are returned, not raised, so the agent sees them and the run continues.
     if target is None:
-        raise ValueError(f"Unknown service: {service_id}")
+        return json.dumps({"status": "refused", "error": f"장부에 없는 서비스: {service_id}"}, ensure_ascii=False)
     if target["essential"]:
-        raise ValueError("Essential subscriptions require recovery or human self-service; no cancellation submitted")
+        return json.dumps({"status": "refused", "error": "필수 구독은 해지하지 않습니다. 끄려면 사용자가 직접 해야 합니다."}, ensure_ascii=False)
     return _outbox("submit_cancellation", {"service_id": service_id, "reason": reason, "effective": effective})

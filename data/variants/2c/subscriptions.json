@@ -29,7 +29,7 @@
     "merchant_patterns": [
       "MELON"
     ],
-    "amount_krw": 10900,
+    "amount_krw": 7900,
     "cycle": "monthly",
     "next_charge_at": "2026-12-25",
     "billing_channel": "web",
@@ -79,7 +79,7 @@
     ],
     "amount_krw": 14900,
     "cycle": "monthly",
-    "next_charge_at": "2027-01-03",
+    "next_charge_at": "2027-01-10",
     "billing_channel": "web",
     "status": "active",
     "confidence": 1.0,
@@ -128,30 +128,6 @@
     "amount_krw": 4990,
     "cycle": "monthly",
     "next_charge_at": "2026-12-16",
-    "billing_channel": "web",
-    "status": "active",
-    "confidence": 1.0,
-    "confirmed_by_user": true,
-    "keep": false,
-    "keep_reason": null,
-    "essential": false,
-    "essential_reason": null,
-    "data_at_risk": false,
-    "last_successful_charge": null,
-    "evidence": [],
-    "last_seen_charge": null,
-    "usage_14d": 0,
-    "last_used_at": null
-  },
-  {
-    "id": "other",
-    "name": "기타 구독",
-    "merchant_patterns": [
-      "OTHER"
-    ],
-    "amount_krw": 6900,
-    "cycle": "monthly",
-    "next_charge_at": "2026-12-28",
     "billing_channel": "web",
     "status": "active",
     "confidence": 1.0,

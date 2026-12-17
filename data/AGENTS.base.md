@@ -36,6 +36,7 @@
 | `trial_lead_days` | 2 | 무료체험 종료 며칠 전에 개입할지 (D-N) |
 | `unused_days` | 21 | 이 기간 사용 0회면 '미사용' |
 | `unused_min_monthly_krw` | 4990 | 미사용이어도 이 금액 미만이면 개입하지 않음 |
+| `renewal_lead_days` | 3 | 결제 며칠 전부터 '갱신 임박'으로 볼지 (G3: 결제 3일 전까지 인지) |
 | `renotify_cooldown_days` | 7 | 같은 서비스·같은 이슈 재알림 금지 기간 |
 | `refund_inquiry_min_krw` | 5000 | 이 금액 이상 환불 건만 문의 발송 승인 요청 |
 | `price_hike_tolerance_pct` | 5 | 기대 금액 대비 이 비율 초과 상승이면 가격 인상으로 본다 |

@@ -29,8 +29,12 @@ class ApprovalModel(BaseChatModel):
         return ChatResult(generations=[ChatGeneration(message=answer)])
 
 
-def run_approval(action_name: str, action_args: dict, decision: str, reason: str = "", edited_action: dict | None = None) -> dict:
-    """Pause on a real interrupt, then resume via Command. Return before/after evidence."""
+def run_approval(action_name: str, action_args: dict, decision: dict | None) -> dict:
+    """Pause on a real interrupt, then resume via Command with the user's decision.
+
+    decision is a HITL entry such as {"type": "approve"} or {"type": "reject", "message": "..."}.
+    With None the card stays pending: nothing is resumed and nothing runs.
+    """
     model = ApprovalModel(action_name=action_name, action_args=action_args)
     agent = build_agent(model=model)
     config = {"configurable": {"thread_id": f"offline-{action_name}-{action_args.get('service_id', action_args.get('subject', 'email'))}"}}
@@ -44,13 +48,19 @@ def run_approval(action_name: str, action_args: dict, decision: str, reason: str
     if paused != before:
         raise RuntimeError("An external action ran before approval")
     card = interrupts[0].value
-    entry = {"type": decision}
-    if decision == "reject":
-        entry["message"] = reason
-    if decision == "edit":
-        entry["edited_action"] = edited_action
-    resumed = agent.invoke(Command(resume={"decisions": [entry]}), config=config)
+    if decision is None:
+        return {"interrupt": card, "outbox_before": before, "outbox_at_interrupt": paused, "outbox_after": paused,
+                "resume": None, "outcome": "pending", "final_message": None}
+    resumed = agent.invoke(Command(resume={"decisions": [decision]}), config=config)
     if resumed.get("__interrupt__"):
         raise RuntimeError("Unexpected second approval interrupt")
-    return {"interrupt": card, "outbox_before": before, "outbox_at_interrupt": paused,
-            "resume": entry, "final_message": str(resumed["messages"][-1].content)}
+    after = sorted(p.name for p in outbox.glob("*.json")) if outbox.exists() else []
+    if decision["type"] == "reject":
+        if after != before:
+            raise RuntimeError("A rejected action still ran")
+        outcome = "rejected"
+    else:
+        # The tool itself may refuse (e.g. an essential subscription); then nothing is recorded.
+        outcome = "approved" if len(after) == len(before) + 1 else "tool_refused"
+    return {"interrupt": card, "outbox_before": before, "outbox_at_interrupt": paused, "outbox_after": after,
+            "resume": decision, "outcome": outcome, "final_message": str(resumed["messages"][-1].content)}
