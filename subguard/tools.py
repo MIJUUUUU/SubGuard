@@ -99,6 +99,36 @@ def search_receipts(query: str, days: int = 400) -> str:
     return json.dumps({"candidates": sorted(hits, key=lambda r: -r["score"])}, ensure_ascii=False)
 
 
+DECISIONS = ("SILENT", "ASK", "HOLD", "GUARD", "RECOVER", "ACT")
+
+
+def append_decision(entry: dict) -> str:
+    """Append one decision as a JSON line to /decisions/{today}.md, the format cooldown checks read."""
+    folder = data_dir() / "decisions"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{today().isoformat()}.md"
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    return str(path.relative_to(data_dir()))
+
+
+@tool
+def record_decision(event_id: str, decision: str, reason: str, service_id: str | None = None,
+                    evidence: list[str] | None = None, summary: str = "", outcome: str | None = None,
+                    memory_update: list[str] | None = None) -> str:
+    """Record this event's decision in /decisions/. The only way to write there; record SILENT too.
+
+    decision: one of SILENT, ASK, HOLD, GUARD, RECOVER, ACT. reason: the reason code (e.g. TRIAL_ENDING,
+    SILENT_KEEP_SERVICE). outcome: approved / rejected / pending after an approval card.
+    memory_update: AGENTS.md sections you changed, e.g. ["AGENTS.md §5"].
+    """
+    if decision not in DECISIONS:
+        return json.dumps({"status": "refused", "error": f"decision은 {', '.join(DECISIONS)} 중 하나여야 합니다."}, ensure_ascii=False)
+    entry = {"source": "agent", "event_id": event_id, "service_id": service_id, "decision": decision, "reason": reason}
+    entry.update({k: v for k, v in (("outcome", outcome), ("memory_update", memory_update), ("evidence", evidence), ("summary", summary)) if v})
+    return json.dumps({"status": "recorded", "path": append_decision(entry)}, ensure_ascii=False)
+
+
 @tool
 def check_triggers(event: dict) -> str:
     """Compute the §5 triggers (T1–T7) and silence conditions for one input event from the ledger, logs and AGENTS.md values.

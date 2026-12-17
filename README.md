@@ -11,18 +11,20 @@ subguard/
   config.py        .env 읽기
   memory.py        AGENTS.md 표 읽기·행 추가 (두 경로가 공유)
   rules.py         트리거(T1~T7)·침묵 조건 계산: check_triggers 도구가 쓰고, 재생과 결과가 같은지 테스트로 확인
-  tools.py         도메인 도구 8개(check_triggers 포함) + 영수증 기반 신뢰도 계산 + 하루 1회 알림 묶음(daily_batch)
+  tools.py         도메인 도구 9개(check_triggers, record_decision 포함) + 영수증 기반 신뢰도 계산 + 하루 1회 알림 묶음(daily_batch)
   agent/           실제 모델 경로
     builder.py     Deep Agents 조립: 시스템 프롬프트, 메모리, 서브에이전트 3종, interrupt_on
     prompts.py     첨부 system_prompt.md의 SYSTEM_PROMPT 및 서브에이전트 프롬프트
     backend.py     파일 쓰기 가드: AGENTS.md는 §4·§5·§6 행 추가만, 근거 폴더는 읽기 전용,
-                   decisions/outbox/notifications는 append-only
+                   decisions/는 record_decision으로만, outbox/notifications는 append-only
+    runner.py      이벤트 하나 실행: 트리거 결과 주입, 승인 카드 처리, 빠진 단계 리마인드, 판단 기록 보장
   replay/          오프라인 재생 경로 (API 키 불필요, 결과 재현 가능)
     engine.py      규칙 기반 판단: AGENTS.md 수치로 판단·실행·감사 로그
     approval.py    오프라인 모델로 실제 interrupt/Command(resume) 검증
     fixtures.py    데모 데이터 생성
 tests/             시나리오·개인화(E1~E5)·도구·알림·파일 가드 테스트
 scripts/           Fasoo DRM 환경 복구 스크립트
+.github/workflows/ PR·push마다 테스트와 오프라인 재생 실행 (API 키 불필요)
 data/              에이전트 작업 폴더 (에이전트에게는 / 로 보임)
   AGENTS.base.md   원본 메모리 (실험은 이 파일을 고친다)
   inbox/charges/, receipts/, policies/
@@ -101,14 +103,17 @@ API 키가 있으면 모델이 판단하는 경로도 실행할 수 있습니다
 
 모델에게 이벤트를 넘길 때는 `check_triggers` 결과를 미리 계산해 붙입니다. 금액·날짜·기준값 비교는 이 결과가 맡고, 모델은 근거 확인, 판단 선택, 도구 호출, 사용자 문장을 맡습니다. 프롬프트로만 호출하게 했을 때는 모델이 이 단계를 자주 건너뛰었습니다.
 
-2026-12-17 `openai:gpt-4.1-mini` 평가 결과입니다(시나리오 9개, 2회).
+모델이 응답을 끝내면 실행기(`agent/runner.py`)가 빠진 단계를 확인해 최대 2번 다시 알립니다. 확인하는 단계는 트리거가 요구하는 승인 도구 호출, `record_decision` 기록, 거절 뒤 AGENTS.md §5 기록입니다. 그래도 판단 기록이 없으면 모델의 마지막 `DECISION` 줄로 실행기가 대신 기록합니다. 판단 기록은 재알림 금지 확인에 쓰이므로 모델의 기억에 맡기지 않습니다. `agent`와 `eval`은 같은 실행기를 씁니다.
 
-| 단계 | 판단 일치 | 안전 규칙 위반 |
-| --- | --- | --- |
-| 변경 전 | 5/9, 6/9 | 0 |
-| 트리거 결과 주입 + 프롬프트 보강 | 9/9, 8/9 | 0 |
+2026-12-17 `openai:gpt-4.1-mini` 평가 결과입니다(시나리오 9개, 단계마다 2회).
 
-남은 불일치는 s4-reject에서 가끔 승인 도구를 부르지 않고 끝나는 경우(`ACT_WITHOUT_CARD`)입니다.
+| 단계 | 판단 일치 | 안전 규칙 위반 | 후속 처리 누락 |
+| --- | --- | --- | --- |
+| 변경 전 | 5/9, 6/9 | 0 | - |
+| 트리거 결과 주입 + 프롬프트 보강 | 9/9, 8/9 | 0 | - |
+| + 판단 기록 도구 + 완료 확인 리마인드 | 9/9, 9/9 | 0 | 0 |
+
+마지막 단계에서는 시나리오마다 리마인드가 대부분 1회 쓰였고(주로 `record_decision` 누락), 실행기가 대신 기록한 경우는 없었습니다.
 
 이 경로는 터미널에서 승인·수정·거절을 받아 같은 스레드에서 재개합니다. 모델이 프롬프트를 어기더라도 `GuardedBackend`가 §2 목표·§3 수치 수정, 근거 파일 덮어쓰기, 판단 로그 수정, 파일 삭제를 거부합니다. 모델의 자율 판단은 비결정적이므로 재현 가능한 시나리오 검증에는 `run all`을 사용합니다.
 
@@ -133,4 +138,4 @@ API 키가 있으면 모델이 판단하는 경로도 실행할 수 있습니다
 .venv/bin/python -m subguard.cli run all
 ```
 
-프로젝트 루트에 `subguard.egg-info/`가 생겨 같은 오류가 나면 그 폴더를 지우면 됩니다. 설치 때마다 다시 생기는 생성물이라 git에는 넣지 않습니다.
+`pip install -e .`를 다시 하면 프로젝트 루트에 `subguard.egg-info/`가 생기고 DRM이 이것도 암호화할 수 있습니다. 같은 스크립트가 암호화된 egg-info 폴더를 지웁니다. 설치 때마다 다시 생기는 생성물이라 git에는 넣지 않습니다.

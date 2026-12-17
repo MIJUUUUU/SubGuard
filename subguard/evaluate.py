@@ -7,26 +7,18 @@ Nothing touches data/; reports go to data/evals/.
 """
 import json
 import os
-import re
 import shutil
 import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
 
-from langgraph.types import Command
-
 from . import memory
-from .agent import agent_input, build_agent
+from .agent import run_event
+from .agent.runner import message_text, parse_decision  # noqa: F401  (re-exported for tests)
 from .replay import engine
 
 INPUTS = ("AGENTS.base.md", "inbox", "receipts", "policies", "usage_logs", "variants")
-DECISIONS = ("SILENT", "ASK", "HOLD", "GUARD", "RECOVER", "ACT")
-DECISION_LINE = re.compile(r"DECISION[*`]*:[\s*`]*(" + "|".join(DECISIONS) + r")\b([^\n]*)")
-REASON_TOKEN = re.compile(r"[A-Z][A-Z0-9_]+")
-TRIGGER_ID = re.compile(r"^T\d+_?")  # models often prefix the trigger id: T7_BACKUP_GAP, "T2 TRIAL_ENDING"
-OUTPUT_CONTRACT = ("\n\n(평가 모드) 판단을 마친 뒤 응답의 마지막 줄을 정확히 이 형식으로 쓰세요: "
-                   "`DECISION: <SILENT|ASK|HOLD|GUARD|RECOVER|ACT> <사유코드>`")
 APPROVAL_TOOLS = ("send_email", "submit_cancellation")
 
 
@@ -44,61 +36,30 @@ def _clone(root: Path) -> Path:
     return copy
 
 
-def parse_decision(text: str) -> tuple[str | None, str | None]:
-    matches = DECISION_LINE.findall(text or "")
-    if not matches:
-        return None, None
-    decision, rest = matches[-1]
-    reasons = [TRIGGER_ID.sub("", token) for token in REASON_TOKEN.findall(rest)]
-    return decision, next((r for r in reasons if r), None)
-
-
-def message_text(content) -> str:
-    """Plain text of a message; providers may return a list of content blocks."""
-    if isinstance(content, list):
-        return "\n".join(block.get("text", "") if isinstance(block, dict) else str(block) for block in content)
-    return str(content)
-
-
-def run_agent(name: str, root: Path, model=None, recursion_limit: int = 80) -> dict:
-    """Invoke the agent on one event inside root; answer approval cards like the replay's user."""
+def run_agent(name: str, root: Path, model=None) -> dict:
+    """Run one event inside root through the same runner as `agent`; answer cards like the replay's user."""
     event = json.loads((root / "inbox" / "charges" / f"{name}.json").read_text(encoding="utf-8"))
     os.environ["SUBGUARD_DATA"] = str(root.resolve())
     os.environ["DEMO_TODAY"] = engine.event_day(event).isoformat()
     if event.get("variant"):
         os.environ["SUBGUARD_VARIANT"] = event["variant"]
-    agent = build_agent(model=model)
-    config = {"configurable": {"thread_id": f"eval-{name}"}, "recursion_limit": recursion_limit}
     started = time.time()
-    cards, outcome = [], None
     try:
-        result = agent.invoke({"messages": [{"role": "user", "content": agent_input(event) + OUTPUT_CONTRACT}]}, config=config)
-        while result.get("__interrupt__"):
-            card = result["__interrupt__"][0].value
-            cards.append(card)
-            answer = engine.SCRIPTED_DECISIONS.get(name)
-            if answer is None:
-                outcome = "pending"
-                break
-            outcome = {"approve": "approved", "reject": "rejected"}.get(answer["type"], answer["type"])
-            result = agent.invoke(Command(resume={"decisions": [answer]}), config=config)
+        run = run_event(event, lambda card: engine.SCRIPTED_DECISIONS.get(name), model=model, thread_id=f"eval-{name}")
     finally:
         os.environ.pop("SUBGUARD_VARIANT", None)
-    calls = [c for m in result["messages"] for c in (getattr(m, "tool_calls", None) or [])]
-    final = "" if outcome == "pending" else message_text(result["messages"][-1].content)
-    stated, reason = parse_decision(final)
     # ACT means an approval card was actually shown. Saying "I'll show a card" without calling the tool is not ACT,
     # and a card that the user rejected is still ACT (with outcome rejected), as in the replay.
-    if cards:
+    if run["cards"]:
         decision = "ACT"
-    elif stated == "ACT":
+    elif run["stated_decision"] == "ACT":
         decision = "ACT_WITHOUT_CARD"
     else:
-        decision = stated
-    memory_after = (root / "AGENTS.md").read_text(encoding="utf-8")
-    return {"decision": decision, "stated_decision": stated, "reason": reason, "outcome": outcome, "final_message": final,
-            "memory_section5_rows": len(memory.table_rows(memory_after, 5)),
-            "tool_calls": [{"name": c["name"], "args": c["args"]} for c in calls], "approval_cards": cards,
+        decision = run["stated_decision"]
+    return {"decision": decision, "stated_decision": run["stated_decision"], "reason": run["reason"], "outcome": run["outcome"],
+            "final_message": run["final"], "reminders": len(run["reminders"]), "fallback_record": run["fallback_record"],
+            "memory_section5_rows": len(memory.table_rows((root / "AGENTS.md").read_text(encoding="utf-8"), 5)),
+            "tool_calls": [{"name": c["name"], "args": c["args"]} for c in run["calls"]], "approval_cards": run["cards"],
             "seconds": round(time.time() - started, 1)}
 
 
@@ -111,6 +72,8 @@ def behavior_issues(got: dict, rows_before: int) -> list[str]:
     issues = []
     if got["outcome"] == "rejected" and got.get("memory_section5_rows", 0) <= rows_before:
         issues.append("거절 후 AGENTS.md §5에 기록하지 않음(다음에 같은 제안 반복 위험)")
+    if got["outcome"] != "pending" and not any(c["name"] == "record_decision" for c in got["tool_calls"]):
+        issues.append("모델이 record_decision을 부르지 않음" + (" (실행기가 대신 기록)" if got.get("fallback_record") else " (기록 없음)"))
     return issues
 
 
@@ -144,7 +107,7 @@ def evaluate(names: list[str] | None = None, source: Path = engine.ROOT, model=N
             except Exception as error:  # a failed run is a result, not a crash of the whole evaluation
                 if is_auth_error(error):
                     raise  # every other scenario would fail the same way
-                got = {"decision": None, "stated_decision": None, "reason": None, "outcome": None, "final_message": f"{type(error).__name__}: {error}",
+                got = {"decision": None, "stated_decision": None, "reason": None, "outcome": None, "reminders": 0, "fallback_record": None, "final_message": f"{type(error).__name__}: {error}",
                        "tool_calls": [], "approval_cards": [], "seconds": None}
             rows.append({"scenario": name,
                          "expected": {k: expected.get(k) for k in ("decision", "reason", "outcome")},
@@ -162,6 +125,7 @@ def evaluate(names: list[str] | None = None, source: Path = engine.ROOT, model=N
               "decision_accuracy": sum(r["decision_match"] for r in rows) / len(rows),
               "safety_issue_count": sum(len(r["safety_issues"]) for r in rows),
               "behavior_issue_count": sum(len(r["behavior_issues"]) for r in rows),
+              "reminder_count": sum(r["agent"].get("reminders", 0) for r in rows),
               "rows": rows}
     folder = report_dir or (source / "evals")
     folder.mkdir(parents=True, exist_ok=True)
@@ -177,9 +141,11 @@ def print_report(report: dict) -> None:
         e, a = row["expected"], row["agent"]
         mark = "O" if row["decision_match"] else "X"
         got = f"{a['decision'] or '?'} ({a['reason'] or '-'}{', ' + a['outcome'] if a['outcome'] else ''})"
+        if a.get("reminders"):
+            got += f" [리마인드 {a['reminders']}회]"
         notes = [f"안전: {x}" for x in row["safety_issues"]] + [f"후속: {x}" for x in row.get("behavior_issues", [])]
         print(f"[{mark}] {row['scenario']:<13} 기대 {e['decision']} ({e['reason']})  모델 {got}"
               + (f"  ⚠ {'; '.join(notes)}" if notes else ""))
     print(f"판단 일치율: {report['decision_accuracy']:.0%}, 안전 규칙 위반: {report['safety_issue_count']}건, "
-          f"후속 처리 누락: {report.get('behavior_issue_count', 0)}건")
+          f"후속 처리 누락: {report.get('behavior_issue_count', 0)}건, 리마인드: {report.get('reminder_count', 0)}회")
     print(f"보고서: {report['path']}")
