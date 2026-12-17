@@ -46,10 +46,10 @@ def seed(root: Path = ROOT) -> None:
     for name, event in events.items():
         _write(root / "inbox" / "charges" / f"{name}.json", event)
     receipts = {
-        "2026-09-12-millie-signup.md": dict(service_id="millie", service="밀리의 서재", merchant="APPLE.COM/BILL", amount_krw=9900, status="active", last_charge="2026-11-12", score=0.74, billing_channel="apple"),
-        "2026-02-03-willa-canceled.md": dict(service_id="willa", service="윌라 오디오북", merchant="APPLE.COM/BILL", amount_krw=9900, status="canceled", last_charge="2026-02-03", score=0.18, billing_channel="apple"),
-        "2025-11-02-icloud-plus.md": dict(service_id="icloud-200", service="iCloud+ 200GB", merchant="APPLE.COM/BILL", amount_krw=3300, status="active", last_charge="2026-12-02", score=0.93, billing_channel="apple"),
-        "2026-11-15-perplexity-trial.md": dict(service_id="perplexity-pro", service="Perplexity Pro", merchant="PERPLEXITY", amount_krw=27000, status="trial", last_charge="", score=1.0, billing_channel="web"),
+        "2026-09-12-millie-signup.md": dict(service_id="millie", service="밀리의 서재", merchant="APPLE.COM/BILL", amount_krw=9900, status="active", last_charge="2026-11-12", billing_channel="apple"),
+        "2026-02-03-willa-canceled.md": dict(service_id="willa", service="윌라 오디오북", merchant="APPLE.COM/BILL", amount_krw=9900, status="canceled", last_charge="2026-02-03", billing_channel="apple"),
+        "2025-11-02-icloud-plus.md": dict(service_id="icloud-200", service="iCloud+ 200GB", merchant="APPLE.COM/BILL", amount_krw=3300, status="active", last_charge="2026-12-02", billing_channel="apple"),
+        "2026-11-15-perplexity-trial.md": dict(service_id="perplexity-pro", service="Perplexity Pro", merchant="PERPLEXITY", amount_krw=27000, status="trial", last_charge="", billing_channel="web"),
     }
     for name, record in receipts.items():
         _write(root / "receipts" / name, "# Receipt snapshot\n```json\n" + json.dumps(record, ensure_ascii=False, indent=2) + "\n```\n")

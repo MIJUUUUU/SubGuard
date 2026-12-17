@@ -50,19 +50,63 @@ def _outbox(kind: str, payload: dict) -> str:
     return json.dumps({"status": "recorded", "path": str(path.relative_to(data_dir()))}, ensure_ascii=False)
 
 
+# Evidence weights for identifying a charge from receipts (charge-identifier prompt).
+SCORE_WEIGHTS = {"amount": 0.40, "alive": 0.25, "recent_1_cycle": 0.20, "recent_2_cycles": 0.10, "same_day": 0.15}
+AMBIGUITY_FACTOR = 0.75  # another candidate with the same amount: never be sure
+
+
+def score_receipt(record: dict, amount: int | None, siblings: int) -> tuple[float, dict]:
+    """Confidence 0..1 from the evidence in one receipt, with the reasons behind it."""
+    basis = {}
+    if amount is not None and record["amount_krw"] == amount:
+        basis["amount"] = SCORE_WEIGHTS["amount"]
+    if record["status"] in ("active", "trial"):
+        basis["alive"] = SCORE_WEIGHTS["alive"]
+    if record.get("last_charge"):
+        last = date.fromisoformat(record["last_charge"])
+        age = (today() - last).days
+        if 0 <= age <= 35:
+            basis["recent_1_cycle"] = SCORE_WEIGHTS["recent_1_cycle"]
+        elif 0 <= age <= 70:
+            basis["recent_2_cycles"] = SCORE_WEIGHTS["recent_2_cycles"]
+        if abs(last.day - today().day) <= 3:
+            basis["same_day"] = SCORE_WEIGHTS["same_day"]
+    score = sum(basis.values())
+    if siblings > 1:
+        score *= AMBIGUITY_FACTOR
+        basis["ambiguity"] = f"x{AMBIGUITY_FACTOR} (같은 금액 후보 {siblings}건)"
+    return round(score, 2), basis
+
+
 @tool
 def search_receipts(query: str, days: int = 400) -> str:
-    """Search receipt snapshots by merchant, service name, and amount. Return candidates with evidence and confidence."""
+    """Search receipt snapshots by merchant, service name, and amount. Each candidate gets a confidence computed from amount, status, recency and billing day, with its basis."""
     terms = query.lower().split()
+    amounts = [int(t.replace(",", "")) for t in terms if t.replace(",", "").isdigit()]
+    amount = amounts[0] if amounts else None
     hits = []
     for path in sorted((data_dir() / "receipts").glob("*.md")):
         record = _snapshot(path)
-        if any(term in (record["merchant"] + " " + record["service"] + " " + str(record["amount_krw"])).lower() for term in terms):
-            if any(term.isdigit() for term in terms) and str(record["amount_krw"]) not in terms:
-                continue
-            record["source"] = str(path.relative_to(data_dir()))
-            hits.append(record)
-    return json.dumps({"candidates": hits}, ensure_ascii=False)
+        if not any(term in (record["merchant"] + " " + record["service"] + " " + str(record["amount_krw"])).lower() for term in terms):
+            continue
+        if amount is not None and record["amount_krw"] != amount:
+            continue
+        record["source"] = str(path.relative_to(data_dir()))
+        hits.append(record)
+    for record in hits:
+        siblings = sum(other["amount_krw"] == record["amount_krw"] for other in hits)
+        record["score"], record["score_basis"] = score_receipt(record, amount, siblings)
+    return json.dumps({"candidates": sorted(hits, key=lambda r: -r["score"])}, ensure_ascii=False)
+
+
+@tool
+def check_triggers(event: dict) -> str:
+    """Compute the §5 triggers (T1–T7) and silence conditions for one input event from the ledger, logs and AGENTS.md values.
+
+    Pass the event exactly as received. Use its result instead of comparing amounts, dates or thresholds yourself.
+    """
+    from .rules import assess  # rules imports this module
+    return json.dumps(assess(event), ensure_ascii=False)
 
 
 @tool

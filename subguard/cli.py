@@ -4,28 +4,49 @@ import json
 import os
 
 from .config import load_env
-from .replay.engine import ROOT, SCENARIOS, deliver_digests, event_day, load_subs, monthly_total, reset, run_one, seed, won
+from datetime import date
+
+from .replay.engine import (ROOT, SCENARIOS, deliver_digests, event_day, format_goals, goal_report, load_subs,
+                            monthly_total, reset, run_one, seed, won)
+
+
+def check_api_key(parser: argparse.ArgumentParser) -> None:
+    model_name = os.environ.get("SUBGUARD_MODEL", "openai:gpt-4.1-mini")
+    key_name = "ANTHROPIC_API_KEY" if model_name.startswith("anthropic:") else "OPENAI_API_KEY" if model_name.startswith("openai:") else None
+    if not key_name:
+        return
+    if not os.environ.get(key_name):
+        parser.error(f"{key_name}가 비어 있습니다. 프로젝트 .env 파일에 키를 입력하세요.")
+    if not os.environ[key_name].isascii():
+        parser.error(f"{key_name}에 영문·숫자가 아닌 문자가 있습니다(예: 하이픈이 — 로 바뀜). 키를 다시 복사해 넣으세요.")
 
 
 def main() -> None:
     load_env()
     parser = argparse.ArgumentParser(description="SubGuard local scenario replay")
-    parser.add_argument("command", choices=["run", "reset", "agent"])
+    parser.add_argument("command", choices=["run", "reset", "agent", "eval"])
     parser.add_argument("scenario", nargs="?", default="all", choices=["all", *SCENARIOS])
     args = parser.parse_args()
     if args.command == "reset":
         reset()
         print("Demo data reset")
         return
+    if args.command == "eval":
+        from .evaluate import evaluate, is_auth_error, print_report
+        check_api_key(parser)
+        try:
+            print_report(evaluate(None if args.scenario == "all" else [args.scenario]))
+        except Exception as error:
+            if not is_auth_error(error):
+                raise
+            parser.exit(1, "API 키 인증에 실패했습니다(401). .env의 키가 대시보드의 키와 같은지 확인하세요.\n")
+        return
     if args.command == "agent":
         if args.scenario == "all":
             parser.error("agent needs one scenario name")
         from langgraph.types import Command
-        from .agent import build_agent
-        model_name = os.environ.get("SUBGUARD_MODEL", "openai:gpt-4.1-mini")
-        key_name = "ANTHROPIC_API_KEY" if model_name.startswith("anthropic:") else "OPENAI_API_KEY" if model_name.startswith("openai:") else None
-        if key_name and not os.environ.get(key_name):
-            parser.error(f"{key_name}가 비어 있습니다. 프로젝트 .env 파일에 키를 입력하세요.")
+        from .agent import agent_input, build_agent
+        check_api_key(parser)
         seed()
         event = json.loads((ROOT / "inbox" / "charges" / f"{args.scenario}.json").read_text())
         # Tools judge dates against DEMO_TODAY; without it they would use the real date.
@@ -33,7 +54,7 @@ def main() -> None:
         os.environ["DEMO_TODAY"] = event_day(event).isoformat()
         agent = build_agent()
         config = {"configurable": {"thread_id": f"live-{args.scenario}"}, "run_name": args.scenario}
-        result = agent.invoke({"messages": [{"role": "user", "content": json.dumps(event, ensure_ascii=False)}]}, config=config)
+        result = agent.invoke({"messages": [{"role": "user", "content": agent_input(event)}]}, config=config)
         while result.get("__interrupt__"):
             card = result["__interrupt__"][0].value
             print(json.dumps(card, ensure_ascii=False, indent=2))
@@ -58,7 +79,10 @@ def main() -> None:
         print(f"{name}: {result['decision']} ({result['reason']}{outcome})")
     for digest in deliver_digests():
         print("\n" + digest)
-    print(f"\n월 구독 합계: {won(monthly_total(load_subs(ROOT)))}")
+    print(f"\n월 구독 합계(체험·확인 대기 포함): {won(monthly_total(load_subs(ROOT)))}")
+    print("목표 현황 (AGENTS.md §2)")
+    for line in format_goals(goal_report(ROOT, date.fromisoformat(os.environ["DEMO_TODAY"]))):
+        print("  " + line)
     print(f"Traces: {ROOT / 'traces'}")
 
 

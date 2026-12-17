@@ -7,7 +7,6 @@
   "amount_krw": 3300,
   "status": "active",
   "last_charge": "2026-12-02",
-  "score": 0.93,
   "billing_channel": "apple"
 }
 ```

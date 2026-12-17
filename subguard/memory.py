@@ -70,6 +70,20 @@ def preferences(text: str) -> dict:
     return {cells[0].strip("`"): _value(cells[1]) for cells in table_rows(text, 3) if cells[0].startswith("`")}
 
 
+def goals(text: str) -> dict[str, dict]:
+    """§2 goals by ID: name, target amount or count, and whether it is an upper (이하/유지) or lower (이상) bound."""
+    result = {}
+    for cells in table_rows(text, 2):
+        if len(cells) < 4 or not cells[0].startswith("G"):
+            continue
+        target_text = cells[3].strip("*").strip()
+        number = re.search(r"[\d,]+", target_text)
+        bound = "min" if "이상" in target_text else "max" if ("이하" in target_text or "유지" in target_text) else None
+        result[cells[0]] = {"name": cells[1], "target_text": target_text, "bound": bound,
+                            "target": int(number.group().replace(",", "")) if number and bound else None}
+    return result
+
+
 def protected_services(text: str) -> dict[str, dict]:
     """§4 services by name: whether they are marked essential (필수) and why they are kept."""
     return {cells[0].strip("*").strip(): {"essential": "필수" in cells[2], "reason": cells[1].strip("*").strip()}

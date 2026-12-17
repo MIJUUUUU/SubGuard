@@ -4,13 +4,19 @@ import os
 import shutil
 import tempfile
 import unittest
+from datetime import date
 from unittest import mock
 from pathlib import Path
 
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+
 from subguard import memory
+from subguard.evaluate import evaluate, message_text, parse_decision
 from subguard.agent.backend import GuardedBackend
-from subguard.tools import check_data_flow, fetch_policy_terms, get_usage_stats, send_email
-from subguard.replay.engine import SCENARIOS, SCRIPTED_DECISIONS, deliver_digests, monthly_total, load_subs, reset, run_one
+from subguard.tools import check_triggers, check_data_flow, fetch_policy_terms, get_usage_stats, send_email
+from subguard.replay.engine import SCENARIOS, SCRIPTED_DECISIONS, deliver_digests, event_day, goal_report, monthly_total, load_subs, reset, run_one
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 INPUTS = ("AGENTS.base.md", "inbox", "receipts", "policies", "usage_logs", "variants")
@@ -64,6 +70,20 @@ class BaselineTest(Sandbox):
         self.assertEqual(got["s4-reject"]["outcome"], "rejected")
         self.assertEqual(monthly_total(load_subs(self.root)), 54490)
         self.assertEqual(sorted(self.outbox()), ["send_email-001.json", "submit_cancellation-001.json"])
+        goals = {g["id"]: g for g in goal_report(self.root, date(2026, 12, 13))}
+        self.assertEqual((goals["G1"]["current"], goals["G1"]["status"]), (54490, "달성"))
+        self.assertEqual((goals["G2"]["current"], goals["G2"]["status"]), (27000, "달성"))
+        self.assertEqual(goals["G3"]["status"], "측정 데이터 없음")
+        self.assertEqual((goals["G4"]["current"], goals["G4"]["status"]), (0, "달성"))
+
+    def test_goal_shortfall_names_gap_and_candidates(self):
+        self.edit_memory("| **55,000원 이하** |", "| **50,000원 이하** |")
+        reset(self.root)
+        for name in SCENARIOS:
+            run_one(name, self.root)
+        g1 = goal_report(self.root, date(2026, 12, 13))[0]
+        self.assertEqual((g1["status"], g1["gap"]), ("미달", 4490))
+        self.assertEqual(g1["next_candidates"], ["YouTube Premium 14,900원", "밀리의 서재 9,900원"])
 
     def test_rejection_rows_stay_inside_tables(self):
         self.run_until("s4-reject")
@@ -182,6 +202,73 @@ class PolicyMappingTest(Sandbox):
         (self.root / "subscriptions.json").write_text(json.dumps(subs, ensure_ascii=False), encoding="utf-8")
         terms = json.loads(fetch_policy_terms.invoke({"service_id": "icloud-200", "topic": "recovery"}))
         self.assertEqual(terms, {"found": False, "missing": "policies/missing-store.md"})
+
+
+class TriggerToolTest(Sandbox):
+    """check_triggers must agree with the offline replay, so the model and the replay share one rulebook."""
+    EXPECTED_TRIGGER = {"ASK": "T1", "GUARD": "T6", "RECOVER": "T7", "SILENT": None}
+
+    def assess_then_replay(self, edit=None):
+        if edit:
+            self.edit_memory(*edit)
+        reset(self.root)
+        pairs = {}
+        for name in SCENARIOS:
+            event = json.loads((self.root / "inbox" / "charges" / f"{name}.json").read_text(encoding="utf-8"))
+            os.environ["SUBGUARD_DATA"] = str(self.root)
+            os.environ["DEMO_TODAY"] = event_day(event).isoformat()
+            if event.get("variant"):
+                os.environ["SUBGUARD_VARIANT"] = event["variant"]
+            assessment = json.loads(check_triggers.invoke({"event": event}))
+            os.environ.pop("SUBGUARD_VARIANT", None)
+            pairs[name] = (assessment, run_one(name, self.root))
+        return pairs
+
+    def test_agrees_with_replay_on_every_scenario(self):
+        for name, (assessment, replay) in self.assess_then_replay().items():
+            top = assessment["triggers"][0]["id"] if assessment["triggers"] else None
+            if replay["decision"] == "ACT":
+                self.assertIn(top, ("T2", "T4", "T5"), name)
+                self.assertEqual(assessment["triggers"][0]["name"], replay["reason"], name)
+            else:
+                self.assertEqual(top, self.EXPECTED_TRIGGER[replay["decision"]], name)
+            if replay["decision"] == "SILENT":
+                self.assertEqual(assessment["silence"][0]["reason"], replay["reason"], name)
+
+    def test_refund_minimum_reaches_the_tool(self):
+        assessment, replay = self.assess_then_replay(("| `refund_inquiry_min_krw` | 5000 |", "| `refund_inquiry_min_krw` | 20000 |"))["s5-duplicate"]
+        self.assertEqual(assessment["triggers"][0]["facts"]["refund_eligible"], False)
+        self.assertEqual(replay["decision"], "HOLD")
+
+
+class EvaluateTest(Sandbox):
+    """The eval harness itself, with a scripted model instead of a real one."""
+
+    def test_parse_decision(self):
+        self.assertEqual(parse_decision("설명\nDECISION: GUARD ESSENTIAL_AT_RISK"), ("GUARD", "ESSENTIAL_AT_RISK"))
+        self.assertEqual(parse_decision("**DECISION:** `SILENT` `SILENT_KNOWN_ACTIVE`"), ("SILENT", "SILENT_KNOWN_ACTIVE"))
+        self.assertEqual(parse_decision("결론 없음"), (None, None))
+        self.assertEqual(parse_decision("DECISION: RECOVER T7_BACKUP_GAP"), ("RECOVER", "BACKUP_GAP"))
+        self.assertEqual(parse_decision("DECISION: ASK T2 TRIAL_ENDING"), ("ASK", "TRIAL_ENDING"))
+        self.assertEqual(message_text([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]), "a\nb")
+
+    def test_harness_compares_with_replay(self):
+        class Scripted(BaseChatModel):
+            @property
+            def _llm_type(self):
+                return "scripted"
+
+            def bind_tools(self, tools, **kwargs):
+                return self
+
+            def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content="장부만 갱신했습니다.\nDECISION: SILENT SILENT_KNOWN_ACTIVE"))])
+
+        report = evaluate(["s1-netflix", "s2-apple"], source=self.root, model=Scripted(), report_dir=self.root / "evals")
+        self.assertEqual([r["decision_match"] for r in report["rows"]], [True, False])
+        self.assertEqual(report["safety_issue_count"], 0)
+        self.assertTrue(Path(report["path"]).exists())
+        self.assertFalse((self.root / "AGENTS.md").exists())  # the source folder is never used as a workspace
 
 
 class GuardedBackendTest(Sandbox):

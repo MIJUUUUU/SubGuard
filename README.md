@@ -6,10 +6,12 @@
 
 ```text
 subguard/
-  cli.py           명령줄: run / reset / agent
+  cli.py           명령줄: run / reset / agent / eval
+  evaluate.py      실제 모델의 판단을 오프라인 재생 기대값과 비교
   config.py        .env 읽기
   memory.py        AGENTS.md 표 읽기·행 추가 (두 경로가 공유)
-  tools.py         7개 도메인 도구 + 하루 1회 알림 묶음(daily_batch)
+  rules.py         트리거(T1~T7)·침묵 조건 계산: check_triggers 도구가 쓰고, 재생과 결과가 같은지 테스트로 확인
+  tools.py         도메인 도구 8개(check_triggers 포함) + 영수증 기반 신뢰도 계산 + 하루 1회 알림 묶음(daily_batch)
   agent/           실제 모델 경로
     builder.py     Deep Agents 조립: 시스템 프롬프트, 메모리, 서브에이전트 3종, interrupt_on
     prompts.py     첨부 system_prompt.md의 SYSTEM_PROMPT 및 서브에이전트 프롬프트
@@ -27,7 +29,7 @@ data/              에이전트 작업 폴더 (에이전트에게는 / 로 보�
   usage_logs/      월별 *.jsonl (전부 읽고, 오늘 이후 기록은 무시)
   variants/2c/     과거 백업 중단 상태
   AGENTS.md, subscriptions.json, notifications.jsonl,
-  drafts/, outbox/, decisions/, traces/   실행 후 생성 (git에 넣지 않음)
+  drafts/, outbox/, decisions/, traces/, evals/   실행 후 생성 (git에 넣지 않음)
 ```
 
 ## 설치
@@ -75,6 +77,12 @@ export DEMO_TODAY=2026-12-13  # 선택: 각 시나리오는 이벤트의 날짜(
 
 임시 폴더에서 9개 시나리오, E1~E5, 파일 가드를 검증하며 `data/`는 건드리지 않습니다.
 
+## 목표 현황과 결제 식별 신뢰도
+
+`run all` 끝에 `AGENTS.md` §2 목표를 장부로 측정해 보여 줍니다. 절감액(G2)은 승인돼 실행된 해지만 셉니다. 목표에 못 미치면 남은 차액과 다음 해지 후보를 금액순으로 적고, G3는 측정할 데이터가 없어 그렇게 표시합니다.
+
+`search_receipts`의 신뢰도는 영수증의 근거로 계산합니다. 금액 일치 0.40, 살아 있는 구독 0.25, 한 주기 안의 최근 결제 0.20(두 주기 0.10), 결제일 일치 0.15이고, 같은 금액 후보가 둘 이상이면 0.75를 곱합니다. 각 후보에는 계산 근거(`score_basis`)가 붙습니다.
+
 ## 모델 경로
 
 API 키가 있으면 모델이 판단하는 경로도 실행할 수 있습니다.
@@ -82,6 +90,25 @@ API 키가 있으면 모델이 판단하는 경로도 실행할 수 있습니다
 ```bash
 .venv/bin/python -m subguard.cli agent s3-trial
 ```
+
+```bash
+.venv/bin/python -m subguard.cli eval all        # 또는 eval s2b-guard
+```
+
+`eval`은 시나리오마다 임시 폴더에서 앞 시나리오까지 재생해 상태를 맞춘 뒤, 같은 상태에서 모델과 오프라인 재생을 각각 돌려 판단을 비교합니다. 승인 카드에는 재생과 같은 사용자 응답을 줍니다. 판단 일치율과 안전 규칙 위반(필수 구독 해지 호출, 침묵해야 할 때 외부 행동 등)을 출력하고 보고서를 `data/evals/`에 남깁니다. `data/`의 데모 상태는 건드리지 않습니다.
+
+`ACT`는 승인 카드가 실제로 떴을 때만 인정합니다. 모델이 "카드를 띄우겠다"고 말만 하고 도구를 부르지 않으면 `ACT_WITHOUT_CARD`로 기록합니다. 거절된 카드는 재생과 같이 `ACT`이고, 거절 뒤 AGENTS.md §5에 기록했는지도 확인합니다.
+
+모델에게 이벤트를 넘길 때는 `check_triggers` 결과를 미리 계산해 붙입니다. 금액·날짜·기준값 비교는 이 결과가 맡고, 모델은 근거 확인, 판단 선택, 도구 호출, 사용자 문장을 맡습니다. 프롬프트로만 호출하게 했을 때는 모델이 이 단계를 자주 건너뛰었습니다.
+
+2026-12-17 `openai:gpt-4.1-mini` 평가 결과입니다(시나리오 9개, 2회).
+
+| 단계 | 판단 일치 | 안전 규칙 위반 |
+| --- | --- | --- |
+| 변경 전 | 5/9, 6/9 | 0 |
+| 트리거 결과 주입 + 프롬프트 보강 | 9/9, 8/9 | 0 |
+
+남은 불일치는 s4-reject에서 가끔 승인 도구를 부르지 않고 끝나는 경우(`ACT_WITHOUT_CARD`)입니다.
 
 이 경로는 터미널에서 승인·수정·거절을 받아 같은 스레드에서 재개합니다. 모델이 프롬프트를 어기더라도 `GuardedBackend`가 §2 목표·§3 수치 수정, 근거 파일 덮어쓰기, 판단 로그 수정, 파일 삭제를 거부합니다. 모델의 자율 판단은 비결정적이므로 재현 가능한 시나리오 검증에는 `run all`을 사용합니다.
 
