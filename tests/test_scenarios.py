@@ -8,8 +8,9 @@ from unittest import mock
 from pathlib import Path
 
 from subguard import memory
-from subguard.backend import GuardedBackend
-from subguard.cli import SCENARIOS, SCRIPTED_DECISIONS, monthly_total, load_subs, reset, run_one
+from subguard.agent.backend import GuardedBackend
+from subguard.tools import check_data_flow, fetch_policy_terms, get_usage_stats, send_email
+from subguard.replay.engine import SCENARIOS, SCRIPTED_DECISIONS, deliver_digests, monthly_total, load_subs, reset, run_one
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 INPUTS = ("AGENTS.base.md", "inbox", "receipts", "policies", "usage_logs", "variants")
@@ -115,6 +116,72 @@ class PersonalizationTest(Sandbox):
             result = self.run_until("s2b-guard")
         self.assertEqual(result["outcome"], "tool_refused")
         self.assertEqual(self.outbox(), [])
+
+
+class ToolTest(Sandbox):
+    def setUp(self):
+        super().setUp()
+        reset(self.root)
+        os.environ["SUBGUARD_DATA"] = str(self.root)
+        os.environ["DEMO_TODAY"] = "2026-12-13"
+
+    def test_usage_reads_every_month(self):
+        (self.root / "usage_logs" / "2026-11.jsonl").write_text(
+            json.dumps({"service_id": "coupang-wow", "at": "2026-11-30T19:00:00+09:00", "action": "used"}) + "\n", encoding="utf-8")
+        result = self.run_until("s4-reject")
+        self.assertEqual((result["decision"], result["reason"]), ("SILENT", "NO_TRIGGER"))  # used 13 days ago: not unused
+
+    def test_future_rows_are_ignored(self):
+        os.environ["DEMO_TODAY"] = "2026-12-05"
+        stats = json.loads(get_usage_stats.invoke({"service_id": "netflix", "days": 14}))
+        self.assertEqual((stats["count"], stats["last_used_at"]), (5, "2026-12-05"))
+
+    def test_data_flow_never_guesses_covers(self):
+        os.environ["SUBGUARD_VARIANT"] = "2c"
+        flow = json.loads(check_data_flow.invoke({"service_id": "icloud-200"}))
+        self.assertEqual((flow["verdict"], flow["covers"]), ("broken", []))
+
+    def test_outbox_never_overwrites(self):
+        folder = self.root / "outbox"
+        folder.mkdir()
+        (folder / "send_email-002.json").write_text("{}", encoding="utf-8")
+        result = json.loads(send_email.func(to="a@example.invalid", subject="s", body="b"))
+        self.assertEqual(result["path"], "outbox/send_email-003.json")
+        self.assertEqual((folder / "send_email-002.json").read_text(encoding="utf-8"), "{}")
+
+
+class NotificationTest(Sandbox):
+    def notifications(self) -> list[dict]:
+        path = self.root / "notifications.jsonl"
+        return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+    def test_daily_batch_queues_notices_and_sends_replies(self):
+        self.run_until("s2c-recover")
+        kinds = [(r["kind"], r["status"]) for r in self.notifications()]
+        self.assertEqual(kinds, [("notice", "queued"), ("reply", "sent"), ("notice", "queued")])
+        digests = deliver_digests()
+        self.assertEqual([d.splitlines()[0] for d in digests], ["12/12(토) SubGuard 알림 1건", "12/13(일) SubGuard 알림 1건"])
+        self.assertEqual(deliver_digests(), [])  # each notice is delivered once
+
+    def test_daily_batch_off_sends_at_once(self):
+        self.edit_memory("| `daily_batch` | true |", "| `daily_batch` | false |")
+        self.run_until("s2-apple")
+        self.assertEqual([r["status"] for r in self.notifications()], ["sent"])
+        self.assertEqual(deliver_digests(), [])
+
+
+class PolicyMappingTest(Sandbox):
+    def test_policy_file_comes_from_ledger(self):
+        reset(self.root)
+        os.environ["SUBGUARD_DATA"] = str(self.root)
+        os.environ["DEMO_TODAY"] = "2026-12-13"
+        terms = json.loads(fetch_policy_terms.invoke({"service_id": "icloud-200", "topic": "recovery"}))
+        self.assertEqual((terms["found"], terms["source"]), (True, "policies/apple.md"))
+        subs = load_subs(self.root)
+        next(s for s in subs if s["id"] == "icloud-200")["policy"] = "missing-store"
+        (self.root / "subscriptions.json").write_text(json.dumps(subs, ensure_ascii=False), encoding="utf-8")
+        terms = json.loads(fetch_policy_terms.invoke({"service_id": "icloud-200", "topic": "recovery"}))
+        self.assertEqual(terms, {"found": False, "missing": "policies/missing-store.md"})
 
 
 class GuardedBackendTest(Sandbox):

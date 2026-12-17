@@ -8,10 +8,10 @@ from deepagents.backends import FilesystemBackend
 from deepagents.backends.protocol import DeleteResult, EditResult, FileUploadResponse, WriteResult
 from deepagents.backends.utils import perform_string_replacement
 
-from .memory import check_agent_edit
+from ..memory import check_agent_edit
 
 READ_ONLY = ("/AGENTS.base.md", "/inbox/", "/receipts/", "/policies/", "/usage_logs/", "/variants/")
-APPEND_ONLY = ("/decisions/", "/outbox/")
+APPEND_ONLY = ("/decisions/", "/outbox/", "/notifications.jsonl")
 MEMORY = "/AGENTS.md"
 
 
