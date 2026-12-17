@@ -311,7 +311,7 @@ def cancel_request(ctx: Context, sub: dict) -> None:
 def finish_cancellation(ctx: Context, sub: dict, trigger: str, evidence: list[str]) -> None:
     outcome = ctx.trace["outcome"]
     if outcome == "approved":
-        sub["status"] = "canceled"
+        sub.update(status="canceled", canceled_at=ctx.today.isoformat())
         ctx.trace["savings_krw"] = sub["amount_krw"]
         action = "cancellation recorded"
     elif outcome == "rejected":
@@ -429,6 +429,53 @@ def propose_cancellation(ctx: Context, sub: dict, trigger: str, reason: str, usa
                                             f"결제 예정 {kdate(sub['next_charge_at'])} {won(sub['amount_krw'])} (D-{lead}).\n근거: {policy['source']}\n")
     request_approval(ctx, "submit_cancellation", {"service_id": sub["id"], "reason": reason})
     finish_cancellation(ctx, sub, trigger, [policy["source"], usage["source"], draft])
+
+
+# ---------- goals ----------
+
+def goal_report(root: Path, today: date) -> list[dict]:
+    """AGENTS.md §2 goals measured from the ledger. Savings count only executed cancellations."""
+    text = (root / "AGENTS.md").read_text(encoding="utf-8")
+    subs = load_subs(root)
+    protected = memory.protected_services(text)
+    month = today.isoformat()[:7]
+    measured = {
+        "G1": sum(s["amount_krw"] for s in subs if s["status"] == "active"),
+        "G2": sum(s["amount_krw"] for s in subs if s["status"] == "canceled" and str(s.get("canceled_at", "")).startswith(month)),
+        "G4": sum(1 for s in subs if (s.get("essential") or protected.get(s["name"], {}).get("essential"))
+                  and (s["status"] != "active" or s.get("data_at_risk"))),
+    }
+    report = []
+    for gid, goal in memory.goals(text).items():
+        current, target = measured.get(gid), goal["target"]
+        row = {"id": gid, "name": goal["name"], "target_text": goal["target_text"], "current": current}
+        if current is None or target is None:
+            row["status"] = "측정 데이터 없음"
+        else:
+            met = current <= target if goal["bound"] == "max" else current >= target
+            row["status"] = "달성" if met else "미달"
+            if not met:
+                row["gap"] = abs(current - target)
+        report.append(row)
+    g1 = next((r for r in report if r["id"] == "G1" and r["status"] == "미달"), None)
+    if g1:  # "목표에 못 미치면 남은 차액과 다음 후보를 숫자로 말한다"
+        g1["next_candidates"] = [f"{s['name']} {won(s['amount_krw'])}" for s in sorted(subs, key=lambda s: -s["amount_krw"])
+                                 if s["status"] == "active" and not s.get("keep") and s["name"] not in protected and not s.get("essential")]
+    return report
+
+
+def format_goals(report: list[dict]) -> list[str]:
+    lines = []
+    for row in report:
+        unit = "회" if row["id"] == "G4" else "원"
+        value = "" if row["current"] is None else (f"{row['current']:,}{unit} / ")
+        line = f"{row['id']} {row['name']}: {value}목표 {row['target_text']} → {row['status']}"
+        if "gap" in row:
+            line += f" (남은 차액 {row['gap']:,}{unit})"
+        if row.get("next_candidates"):
+            line += f", 다음 후보: {', '.join(row['next_candidates'])}"
+        lines.append(line)
+    return lines
 
 
 # ---------- run ----------
