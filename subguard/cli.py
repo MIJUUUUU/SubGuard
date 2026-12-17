@@ -16,7 +16,7 @@ def check_api_key(parser: argparse.ArgumentParser) -> None:
     if not key_name:
         return
     if not os.environ.get(key_name):
-        parser.error(f"{key_name}가 비어 있습니다. 프로젝트 .env 파일에 키를 입력하세요.")
+        parser.error(f"{key_name}가 비어 있습니다. 프로젝트 .env 파일(CI에서는 저장소 Secrets)에 키를 입력하세요.")
     if not os.environ[key_name].isascii():
         parser.error(f"{key_name}에 영문·숫자가 아닌 문자가 있습니다(예: 하이픈이 — 로 바뀜). 키를 다시 복사해 넣으세요.")
 

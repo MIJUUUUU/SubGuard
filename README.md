@@ -122,6 +122,16 @@ API 키가 있으면 모델이 판단하는 경로도 실행할 수 있습니다
 
 이 경로는 터미널에서 승인·수정·거절을 받아 같은 스레드에서 재개합니다. 모델이 프롬프트를 어기더라도 `GuardedBackend`가 §2 목표·§3 수치 수정, 근거 파일 덮어쓰기, 판단 로그 수정, 파일 삭제를 거부합니다. 모델의 자율 판단은 비결정적이므로 재현 가능한 시나리오 검증에는 `run all`을 사용합니다.
 
+### GitHub Actions에서 평가하기
+
+푸시·PR마다 도는 `test` 워크플로우는 API 키 없이 단위 테스트와 오프라인 재생만 실행합니다. 실제 모델 평가는 비용이 들기 때문에 `model eval` 워크플로우(`.github/workflows/eval.yml`)를 손으로 시작할 때만 돕니다.
+
+1. 저장소 Settings → Secrets and variables → Actions에 `OPENAI_API_KEY`를 등록합니다(Anthropic 모델이면 `ANTHROPIC_API_KEY`).
+2. Actions → model eval → Run workflow에서 시나리오(기본 `all`), 반복 횟수(1~5), 모델을 고릅니다.
+3. 결과는 실행 화면의 Summary에 출력되고, 보고서 JSON은 `eval-reports` 아티팩트로 내려받을 수 있습니다.
+
+판단 일치율은 실행마다 달라질 수 있어 실패 조건으로 쓰지 않습니다. 안전 규칙 위반(필수 구독 해지 호출, 침묵해야 할 때 외부 행동, 승인 카드 없는 외부 행동)이 한 건이라도 있으면 `scripts/eval_gate.py`가 실행을 실패로 표시합니다. `workflow_dispatch` 워크플로우는 기본 브랜치(`main`)에 파일이 있어야 Actions 화면에 나타납니다.
+
 ## 데모 데이터에 대한 메모
 
 첨부 문서에는 충돌이 있습니다. 쿠팡와우 가격은 4,990원인데 원본 `AGENTS.md`의 `unused_min_monthly_krw`는 5,000원이라 미사용 해지 제안이 성립하지 않습니다. 시나리오 4를 실행할 수 있도록 **데모 메모리의 해당 값만 4,990원**으로 조정했습니다. 판단 코드는 수치를 하드코딩하지 않고 `data/AGENTS.md` 표에서 읽습니다.
