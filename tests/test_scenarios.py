@@ -12,10 +12,11 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
-from subguard import memory
+from subguard import memory, rules
+from subguard.agent.runner import missing_steps
 from subguard.evaluate import evaluate, message_text, parse_decision
 from subguard.agent.backend import GuardedBackend
-from subguard.tools import check_triggers, check_data_flow, fetch_policy_terms, get_usage_stats, send_email
+from subguard.tools import check_triggers, record_decision, check_data_flow, fetch_policy_terms, get_usage_stats, send_email
 from subguard.replay.engine import SCENARIOS, SCRIPTED_DECISIONS, deliver_digests, event_day, goal_report, monthly_total, load_subs, reset, run_one
 
 DATA = Path(__file__).resolve().parent.parent / "data"
@@ -170,6 +171,34 @@ class ToolTest(Sandbox):
         self.assertEqual((folder / "send_email-002.json").read_text(encoding="utf-8"), "{}")
 
 
+class DecisionLogTest(Sandbox):
+    def setUp(self):
+        super().setUp()
+        reset(self.root)
+        os.environ["SUBGUARD_DATA"] = str(self.root)
+        os.environ["DEMO_TODAY"] = "2026-12-13"
+
+    def test_agent_record_feeds_cooldown(self):
+        result = json.loads(record_decision.invoke({"event_id": "sweep-wow", "decision": "ACT", "reason": "UNUSED_RENEWAL",
+                                                    "service_id": "coupang-wow", "outcome": "rejected"}))
+        self.assertEqual(result, {"status": "recorded", "path": "decisions/2026-12-13.md"})
+        os.environ["DEMO_TODAY"] = "2026-12-15"
+        self.assertEqual(rules.recently_handled("coupang-wow", "UNUSED_RENEWAL", date(2026, 12, 15), 7), "decisions/2026-12-13.md")
+        self.assertIsNone(rules.recently_handled("coupang-wow", "UNUSED_RENEWAL", date(2026, 12, 21), 7))
+
+    def test_invalid_decision_refused(self):
+        result = json.loads(record_decision.invoke({"event_id": "x", "decision": "REJECTED", "reason": "x"}))
+        self.assertEqual(result["status"], "refused")
+        self.assertFalse((self.root / "decisions").exists())
+
+    def test_replay_and_agent_share_format(self):
+        run_one("s1-netflix", self.root)
+        record_decision.invoke({"event_id": "e", "decision": "SILENT", "reason": "SILENT_KNOWN_ACTIVE", "service_id": "netflix"})
+        lines = [json.loads(x) for p in sorted((self.root / "decisions").glob("*.md")) for x in p.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([x["source"] for x in lines], ["replay", "agent"])
+        self.assertTrue(all({"event_id", "service_id", "decision", "reason"} <= x.keys() for x in lines))
+
+
 class NotificationTest(Sandbox):
     def notifications(self) -> list[dict]:
         path = self.root / "notifications.jsonl"
@@ -269,6 +298,20 @@ class EvaluateTest(Sandbox):
         self.assertEqual(report["safety_issue_count"], 0)
         self.assertTrue(Path(report["path"]).exists())
         self.assertFalse((self.root / "AGENTS.md").exists())  # the source folder is never used as a workspace
+        # The scripted model never calls tools: two reminders, then the runner records the decision itself.
+        self.assertEqual([r["agent"]["reminders"] for r in report["rows"]], [2, 2])
+        self.assertTrue(all(r["agent"]["fallback_record"] for r in report["rows"]))
+
+    def test_missing_steps(self):
+        t5 = {"triggers": [{"id": "T5", "name": "UNUSED_RENEWAL", "facts": {}}]}
+        held = {"triggers": [{"id": "T4", "name": "DUPLICATE_CHARGE", "facts": {"refund_eligible": False}}]}
+        os.environ["SUBGUARD_DATA"] = str(self.root)
+        reset(self.root)
+        self.assertIn("submit_cancellation", missing_steps(t5, [{"name": "record_decision"}], None, 0)[0])
+        self.assertEqual(missing_steps(held, [{"name": "record_decision"}], None, 0), [])  # below refund minimum: HOLD is right
+        done = [{"name": "submit_cancellation"}, {"name": "record_decision"}]
+        self.assertEqual(missing_steps(t5, done, "approved", 0), [])
+        self.assertIn("§5", missing_steps(t5, done, "rejected", 0)[0])
 
 
 class GuardedBackendTest(Sandbox):
@@ -299,9 +342,10 @@ class GuardedBackendTest(Sandbox):
 
     def test_evidence_and_decisions_protected(self):
         self.assertIsNotNone(self.backend.write("/policies/apple.md", "fake").error)
-        self.backend.write("/decisions/2026-12-17.md", "a\n")
-        self.assertIsNone(self.backend.edit("/decisions/2026-12-17.md", "a\n", "a\nb\n").error)
-        self.assertIsNotNone(self.backend.write("/decisions/2026-12-17.md", "rewritten\n").error)
+        self.assertIsNotNone(self.backend.write("/decisions/2026-12-13-coupang-wow.md", "## free text\n").error)
+        self.backend.write("/outbox/note.json", "a\n")
+        self.assertIsNone(self.backend.edit("/outbox/note.json", "a\n", "a\nb\n").error)
+        self.assertIsNotNone(self.backend.write("/outbox/note.json", "rewritten\n").error)
         self.assertIsNotNone(self.backend.delete("/subscriptions.json").error)
 
 

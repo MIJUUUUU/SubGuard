@@ -11,9 +11,9 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 
-from .. import memory
+from .. import memory, rules
 from ..tools import (search_receipts, get_usage_stats, check_data_flow,
-                    fetch_policy_terms, notify_user, usage_records,
+                    fetch_policy_terms, notify_user, usage_records, append_decision,
                     deliver_digest, queued_days)
 from .approval import run_approval
 from .fixtures import ROOT, seed
@@ -122,21 +122,8 @@ def is_declined(ctx: Context, sub: dict) -> bool:
 
 
 def recently_handled(ctx: Context, service_id: str, reason: str) -> str | None:
-    """Grep /decisions/ for the same service and issue within renotify_cooldown_days."""
-    folder = ctx.root / "decisions"
-    cooldown = ctx.prefs["renotify_cooldown_days"]
-    for path in sorted(folder.glob("*.md")) if folder.exists() else []:
-        try:
-            age = (ctx.today - date.fromisoformat(path.stem)).days
-        except ValueError:
-            continue
-        if not 0 <= age < cooldown:
-            continue
-        for line in path.read_text(encoding="utf-8").splitlines():
-            entry = json.loads(line) if line.startswith("{") else {}
-            if entry.get("service_id") == service_id and entry.get("reason") == reason and entry.get("decision") != "SILENT":
-                return str(path.relative_to(ctx.root))
-    return None
+    """Grep /decisions/ for the same service and issue within renotify_cooldown_days (shared with check_triggers)."""
+    return rules.recently_handled(service_id, reason, ctx.today, ctx.prefs["renotify_cooldown_days"])
 
 
 def remember(ctx: Context, section: int, row: str) -> None:
@@ -484,13 +471,10 @@ def trace_save(ctx: Context) -> None:
     folder = ctx.root / "traces"
     folder.mkdir(exist_ok=True)
     (folder / f"{ctx.name}.json").write_text(json.dumps(ctx.trace, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    path = ctx.root / "decisions" / f"{ctx.today.isoformat()}.md"
-    path.parent.mkdir(exist_ok=True)
-    entry = {"scenario": ctx.name, "event_id": ctx.event["event_id"],
+    entry = {"source": "replay", "scenario": ctx.name, "event_id": ctx.event["event_id"],
              **{key: ctx.trace.get(key) for key in ("service_id", "decision", "reason")}}
     entry.update({key: ctx.trace[key] for key in ("outcome", "memory_update") if ctx.trace.get(key)})
-    with path.open("a", encoding="utf-8") as file:
-        file.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    append_decision(entry)
 
 
 def event_day(event: dict) -> date:

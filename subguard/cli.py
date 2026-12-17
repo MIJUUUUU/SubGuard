@@ -44,19 +44,17 @@ def main() -> None:
     if args.command == "agent":
         if args.scenario == "all":
             parser.error("agent needs one scenario name")
-        from langgraph.types import Command
-        from .agent import agent_input, build_agent
+        from .agent import run_event
         check_api_key(parser)
         seed()
         event = json.loads((ROOT / "inbox" / "charges" / f"{args.scenario}.json").read_text())
         # Tools judge dates against DEMO_TODAY; without it they would use the real date.
         os.environ["SUBGUARD_DATA"] = str(ROOT.resolve())
         os.environ["DEMO_TODAY"] = event_day(event).isoformat()
-        agent = build_agent()
-        config = {"configurable": {"thread_id": f"live-{args.scenario}"}, "run_name": args.scenario}
-        result = agent.invoke({"messages": [{"role": "user", "content": agent_input(event)}]}, config=config)
-        while result.get("__interrupt__"):
-            card = result["__interrupt__"][0].value
+        if event.get("variant"):
+            os.environ["SUBGUARD_VARIANT"] = event["variant"]
+
+        def ask(card: dict) -> dict:
             print(json.dumps(card, ensure_ascii=False, indent=2))
             decision = input("approve / edit / reject: ").strip()
             if decision not in ("approve", "edit", "reject"):
@@ -66,8 +64,12 @@ def main() -> None:
                 entry["message"] = input("Reason: ")
             if decision == "edit":
                 entry["edited_action"] = json.loads(input("Edited action JSON: "))
-            result = agent.invoke(Command(resume={"decisions": [entry]}), config=config)
-        print(result["messages"][-1].content)
+            return entry
+
+        run = run_event(event, ask, thread_id=f"live-{args.scenario}")
+        print(run["final"])
+        if run["reminders"]:
+            print(f"(완료 확인 리마인드 {len(run['reminders'])}회)")
         for digest in deliver_digests():
             print("\n" + digest)
         return

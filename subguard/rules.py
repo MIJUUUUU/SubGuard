@@ -52,7 +52,10 @@ def recently_handled(service_id: str, reason: str, on: date, cooldown_days: int)
         if not 0 <= age < cooldown_days:
             continue
         for line in path.read_text(encoding="utf-8").splitlines():
-            entry = json.loads(line) if line.startswith("{") else {}
+            try:
+                entry = json.loads(line) if line.startswith("{") else {}
+            except json.JSONDecodeError:
+                continue
             if entry.get("service_id") == service_id and entry.get("reason") == reason and entry.get("decision") != "SILENT":
                 return str(path.relative_to(data_dir()))
     return None

@@ -11,7 +11,8 @@ from deepagents.backends.utils import perform_string_replacement
 from ..memory import check_agent_edit
 
 READ_ONLY = ("/AGENTS.base.md", "/inbox/", "/receipts/", "/policies/", "/usage_logs/", "/variants/")
-APPEND_ONLY = ("/decisions/", "/outbox/", "/notifications.jsonl")
+APPEND_ONLY = ("/outbox/", "/notifications.jsonl")
+TOOL_ONLY = {"/decisions/": "판단 기록은 record_decision 도구로만 남깁니다(형식이 맞아야 재알림 금지 확인이 동작합니다)."}
 MEMORY = "/AGENTS.md"
 
 
@@ -28,6 +29,9 @@ class GuardedBackend(FilesystemBackend):
         path = _virtual(path)
         if path.startswith(READ_ONLY):
             return f"{path}는 근거 자료라 읽기만 할 수 있습니다."
+        for prefix, message in TOOL_ONLY.items():
+            if path.startswith(prefix):
+                return message
         old = self._current(path)
         if path.startswith(APPEND_ONLY) and old is not None and not new.startswith(old):
             return f"{path}는 append-only입니다. 기존 내용은 그대로 두고 뒤에만 추가하세요."
