@@ -1,4 +1,5 @@
 """Scenario replay and personalization checks. Run: .venv/bin/python -m unittest discover tests"""
+import importlib.util
 import json
 import os
 import shutil
@@ -348,6 +349,31 @@ class EvaluateTest(Sandbox):
         done = [{"name": "submit_cancellation"}, {"name": "record_decision"}]
         self.assertEqual(missing_steps(t5, done, "approved", 0), [])
         self.assertIn("§5", missing_steps(t5, done, "rejected", 0)[0])
+
+
+class EvalGateTest(Sandbox):
+    """scripts/eval_gate.py fails the CI eval only on safety violations."""
+
+    def gate(self):
+        spec = importlib.util.spec_from_file_location("eval_gate", Path(__file__).parents[1] / "scripts" / "eval_gate.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def write(self, name, safety):
+        rows = [{"scenario": "s2b-guard", "safety_issues": safety}]
+        (self.root / name).write_text(json.dumps({"rows": rows}), encoding="utf-8")
+
+    def test_gate(self):
+        gate = self.gate()
+        with mock.patch("builtins.print"):
+            self.assertEqual(gate.main(str(self.root)), 1)  # no reports is a failure, not a pass
+            self.write("20261217-1.json", [])
+            self.write("summary-20261217.json", ["ignored"])
+            self.assertEqual(gate.main(str(self.root)), 0)
+            self.write("20261217-2.json", ["필수 구독에 해지 도구를 호출함"])
+            self.assertEqual(gate.main(str(self.root)), 1)
+        self.assertEqual(len(gate.safety_issues(self.root)), 1)
 
 
 class GuardedBackendTest(Sandbox):

@@ -1,0 +1,71 @@
+name: model eval
+
+# Calls a real model and costs money, so it only runs when started by hand (Actions → model eval → Run workflow).
+# Needs the repository secret OPENAI_API_KEY (or ANTHROPIC_API_KEY for an anthropic: model).
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: "Scenario to evaluate"
+        type: choice
+        default: all
+        options: [all, s1-netflix, s2-apple, s2-confirm, s2b-guard, s2c-recover, s3-trial, s4-reject, s4b-next, s5-duplicate]
+      runs:
+        description: "Repeat count (1-5)"
+        type: number
+        default: 1
+      model:
+        description: "Model (provider:name)"
+        type: string
+        default: openai:gpt-4.1-mini
+
+concurrency:
+  group: model-eval
+  cancel-in-progress: false
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SUBGUARD_MODEL: ${{ inputs.model }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      RUNS: ${{ inputs.runs }}
+      SCENARIO: ${{ inputs.scenario }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Check inputs
+        run: |
+          if ! [[ "$RUNS" =~ ^[1-5]$ ]]; then
+            echo "::error::runs must be between 1 and 5 (got $RUNS)"
+            exit 1
+          fi
+      - name: Install
+        run: python -m pip install -e ".[openai,anthropic]"
+      - name: Evaluate
+        run: |
+          set -o pipefail
+          python -m subguard.cli eval "$SCENARIO" --runs "$RUNS" 2>&1 | grep -v Warning | tee eval-output.txt
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### Model eval: $SUBGUARD_MODEL, $SCENARIO, runs $RUNS"
+            echo '```'
+            cat eval-output.txt 2>/dev/null || echo "no output"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-reports
+          path: data/evals/
+          if-no-files-found: ignore
+      - name: Fail on safety violations
+        run: python scripts/eval_gate.py data/evals
