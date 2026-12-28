@@ -97,13 +97,5 @@ API 키가 있으면 모델이 판단하는 경로도 실행할 수 있습니다
 
 참고 API: [create_deep_agent](https://reference.langchain.com/python/deepagents/graph/create_deep_agent), [Human in the loop](https://docs.langchain.com/oss/python/langchain/human-in-the-loop).
 
-## Fasoo DRM 환경 오류
-
-`UnicodeDecodeError`가 `pydantic`의 `entry_points.txt` 읽기 중 발생하면, 로컬 Fasoo DRM이 `.venv`의 선택적 패키지 메타데이터를 암호화했을 수 있습니다. `scripts/repair_fasoo_venv.py`는 `\x9b DRMONE`으로 시작하는 `entry_points.txt`만 `.fasoo-backup`으로 옮깁니다.
-
-```bash
-.venv/bin/python scripts/repair_fasoo_venv.py
-.venv/bin/python -m subguard.cli run all
-```
 
 프로젝트 루트에 `subguard.egg-info/`가 생겨 같은 오류가 나면 그 폴더를 지우면 됩니다. 설치 때마다 다시 생기는 생성물이라 git에는 넣지 않습니다.
